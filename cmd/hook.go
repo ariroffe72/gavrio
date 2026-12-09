@@ -1,0 +1,84 @@
+package cmd
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"gavrio/internal/claude"
+	"gavrio/internal/paths"
+)
+
+var (
+	hookYes       bool
+	hookUninstall bool
+)
+
+// supportedAgents maps an agent name to its installer.
+var supportedAgents = map[string]func(cmd *cobra.Command) error{
+	"claude": hookClaude,
+}
+
+var hookCmd = &cobra.Command{
+	Use:   "hook <agent>",
+	Short: "Install gavrio's hooks into a coding agent (supported: claude)",
+	Long: `Install gavrio's hooks into a coding agent's user-level settings so they
+apply to every project on this machine.
+
+For Claude Code this edits ~/.claude/settings.json (after asking) and adds:
+  SessionStart      move global and repo skills into ~/.gavrio/skills and re-index
+  UserPromptSubmit  pick the best skills for the prompt and copy them into the repo
+  SessionEnd        remove the skills gavrio copied into the repo`,
+	Args:      cobra.ExactArgs(1),
+	ValidArgs: []string{"claude"},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		agent := strings.ToLower(args[0])
+		install, ok := supportedAgents[agent]
+		if !ok {
+			return fmt.Errorf("unsupported agent %q (supported: claude)", args[0])
+		}
+		return install(cmd)
+	},
+}
+
+func hookClaude(cmd *cobra.Command) error {
+	settings := paths.ClaudeSettings()
+	if hookUninstall {
+		if err := claude.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Printf("Removed gavrio's hooks from %s\n", settings)
+		return nil
+	}
+
+	fmt.Printf("gavrio will add SessionStart, UserPromptSubmit and SessionEnd hooks to %s.\n", settings)
+	fmt.Println("Other settings and hooks are kept, and a backup is saved next to the file.")
+	if !hookYes && !confirm("Edit "+settings+"?") {
+		fmt.Println("Skipped: Claude Code hooks not installed.")
+		return errSkipped
+	}
+
+	bin, err := installRuntime()
+	if err != nil {
+		return fmt.Errorf("install gavrio runtime: %w", err)
+	}
+	backup, err := claude.Install(bin)
+	if err != nil {
+		return err
+	}
+	if backup != "" {
+		fmt.Printf("Backed up settings to %s\n", backup)
+	}
+	fmt.Printf("Installed Claude Code hooks (they run %s)\n", bin)
+	return nil
+}
+
+// errSkipped means the user declined; callers treat it as a non-error.
+var errSkipped = fmt.Errorf("skipped")
+
+func init() {
+	hookCmd.Flags().BoolVarP(&hookYes, "yes", "y", false, "edit the agent's settings without asking")
+	hookCmd.Flags().BoolVar(&hookUninstall, "uninstall", false, "remove gavrio's hooks instead")
+	rootCmd.AddCommand(hookCmd)
+}

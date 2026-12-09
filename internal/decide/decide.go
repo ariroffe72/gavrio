@@ -1,0 +1,150 @@
+// Package decide asks a System One decision model (TypeSafe's Jev, directly
+// or through OpenRouter) which candidate skills fit a prompt.
+//
+// Every candidate becomes one "noul" (yes/no) question in a single
+// POST <base_url>/systemone request, with the user's prompt as the state.
+// Each answer is an independent probability that the skill helps, so several
+// relevant skills can all clear the threshold, and "no skill" is simply the
+// case where none does.
+package decide
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"gavrio/internal/config"
+)
+
+// Candidate is a skill offered to the decision model.
+type Candidate struct {
+	Name        string
+	Description string
+}
+
+// Choice is a skill the model picked, with the probability it helps.
+type Choice struct {
+	Name       string
+	Confidence float64
+}
+
+type noulQuestion struct {
+	Type         string            `json:"type"`
+	Instructions string            `json:"instructions"`
+	Criteria     map[string]string `json:"criteria"`
+}
+
+type request struct {
+	Model     string                  `json:"model"`
+	State     string                  `json:"state"`
+	Questions map[string]noulQuestion `json:"questions"`
+}
+
+type answer struct {
+	Type string   `json:"type"`
+	Noul *float64 `json:"noul"`
+}
+
+type response struct {
+	Model   string            `json:"model"`
+	Answers map[string]answer `json:"answers"`
+}
+
+// questionKey names the question for candidate i ("skill_0", "skill_1", ...).
+// Skill names are not used as keys because they may contain any character.
+func questionKey(i int) string { return fmt.Sprintf("skill_%d", i) }
+
+func buildRequest(model, prompt string, cands []Candidate) request {
+	qs := make(map[string]noulQuestion, len(cands))
+	for i, c := range cands {
+		qs[questionKey(i)] = noulQuestion{
+			Type: "noul",
+			Instructions: fmt.Sprintf(
+				"The state is a request a user just sent to an AI coding agent. "+
+					"Would loading the skill %q help the agent carry out this request? "+
+					"Skill description: %s",
+				c.Name, oneLine(c.Description)),
+			Criteria: map[string]string{
+				"true":  "The skill is directly relevant to what the request asks for.",
+				"false": "The skill is unrelated, only loosely related, or not needed for this request.",
+			},
+		}
+	}
+	return request{Model: model, State: prompt, Questions: qs}
+}
+
+// Choose returns at most cfg.MaxSkills candidates whose probability is at
+// least cfg.Threshold, highest first. An empty result means "no skill".
+func Choose(ctx context.Context, cfg config.Config, prompt string, cands []Candidate) ([]Choice, error) {
+	if len(cands) == 0 {
+		return nil, nil
+	}
+	if cfg.APIKey == "" {
+		return nil, errors.New("no API key configured (run `gavrio init` or set GAVRIO_API_KEY)")
+	}
+	body, err := json.Marshal(buildRequest(cfg.Model, prompt, cands))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	url := strings.TrimRight(cfg.BaseURL, "/") + "/systemone"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	req.Header.Set("X-Title", "gavrio") // OpenRouter app attribution; ignored elsewhere
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("system one %s: HTTP %d: %s", url, resp.StatusCode, truncate(string(raw), 300))
+	}
+	var out response
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("system one: unexpected response: %s", truncate(string(raw), 300))
+	}
+	return pick(out, cands, cfg), nil
+}
+
+// pick maps answers back to candidates and applies threshold and limit.
+// Refusals and missing answers count as "no".
+func pick(out response, cands []Candidate, cfg config.Config) []Choice {
+	var keep []Choice
+	for i, c := range cands {
+		a, ok := out.Answers[questionKey(i)]
+		if !ok || a.Type != "noul" || a.Noul == nil {
+			continue
+		}
+		if *a.Noul >= cfg.Threshold {
+			keep = append(keep, Choice{Name: c.Name, Confidence: *a.Noul})
+		}
+	}
+	sort.SliceStable(keep, func(i, j int) bool { return keep[i].Confidence > keep[j].Confidence })
+	if len(keep) > cfg.MaxSkills {
+		keep = keep[:cfg.MaxSkills]
+	}
+	return keep
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

@@ -1,0 +1,359 @@
+// Package skills manages the central skill store (~/.gavrio/skills): moving
+// skills in from Claude's global and repo skill folders, and copying chosen
+// skills back into a repo for the length of one session.
+package skills
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"gavrio/internal/paths"
+)
+
+// InjectedMarker is written into every skill folder gavrio copies into a repo.
+// It lists the sessions using that copy, one per line, so gavrio never moves
+// or deletes a skill it did not put there.
+const InjectedMarker = ".gavrio-injected"
+
+// Skill is one skill in the store.
+type Skill struct {
+	Name        string // folder name in the store (unique)
+	Title       string // `name` from SKILL.md frontmatter
+	Description string
+	Dir         string
+}
+
+// EmbedText is what gets embedded for search.
+func (s Skill) EmbedText() string {
+	t := s.Title
+	if t == "" {
+		t = s.Name
+	}
+	return t + ": " + s.Description
+}
+
+// ParseSkillFile reads the YAML frontmatter of a SKILL.md.
+func ParseSkillFile(path string) (title, description string, err error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+	if !bytes.HasPrefix(b, []byte("---\n")) {
+		return "", "", nil
+	}
+	rest := b[4:]
+	end := bytes.Index(rest, []byte("\n---"))
+	if end < 0 {
+		return "", "", nil
+	}
+	var fm struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
+	}
+	if err := yaml.Unmarshal(rest[:end], &fm); err != nil {
+		return "", "", fmt.Errorf("%s: %w", path, err)
+	}
+	return strings.TrimSpace(fm.Name), strings.TrimSpace(fm.Description), nil
+}
+
+func isSkillDir(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "SKILL.md"))
+	return err == nil
+}
+
+// IsInjected reports whether dir is a copy gavrio placed in a repo.
+func IsInjected(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, InjectedMarker))
+	return err == nil
+}
+
+// List returns every skill in the store, sorted by name.
+func List() ([]Skill, error) {
+	entries, err := os.ReadDir(paths.Skills())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Skill
+	for _, e := range entries {
+		dir := filepath.Join(paths.Skills(), e.Name())
+		// Stat follows symlinks: skill installers often link skills in
+		// from a shared folder (e.g. ~/.agents/skills).
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			continue
+		}
+		if !isSkillDir(dir) {
+			continue
+		}
+		title, desc, err := ParseSkillFile(filepath.Join(dir, "SKILL.md"))
+		if err != nil {
+			continue
+		}
+		out = append(out, Skill{Name: e.Name(), Title: title, Description: desc, Dir: dir})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// Get returns one skill from the store by folder name.
+func Get(name string) (Skill, error) {
+	dir := filepath.Join(paths.Skills(), name)
+	title, desc, err := ParseSkillFile(filepath.Join(dir, "SKILL.md"))
+	if err != nil {
+		return Skill{}, err
+	}
+	return Skill{Name: name, Title: title, Description: desc, Dir: dir}, nil
+}
+
+// ---- manifest: where each stored skill came from ----
+
+// ManifestEntry records the original location of a stored skill.
+type ManifestEntry struct {
+	Origin  string    `json:"origin"`
+	MovedAt time.Time `json:"moved_at"`
+}
+
+func loadManifest() map[string]ManifestEntry {
+	m := map[string]ManifestEntry{}
+	if b, err := os.ReadFile(paths.Manifest()); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+func saveManifest(m map[string]ManifestEntry) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(paths.Manifest(), b)
+}
+
+// MoveResult reports one skill moved into the store.
+type MoveResult struct {
+	From, To string
+}
+
+// MoveIntoStore moves every skill folder under srcRoot into ~/.gavrio/skills.
+// Folders gavrio itself injected are skipped. A name clash with a skill from
+// a different origin gets a short origin-hash suffix; a skill moved again from
+// the same origin replaces the stored copy.
+func MoveIntoStore(srcRoot string) ([]MoveResult, error) {
+	entries, err := os.ReadDir(srcRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(paths.Skills(), 0o755); err != nil {
+		return nil, err
+	}
+	manifest := loadManifest()
+	var moved []MoveResult
+	var errs []error
+	for _, e := range entries {
+		src := filepath.Join(srcRoot, e.Name())
+		info, err := os.Stat(src) // follows symlinks
+		if err != nil || !info.IsDir() || !isSkillDir(src) || IsInjected(src) {
+			continue
+		}
+		name := e.Name()
+		if prev, known := manifest[name]; known && !samePath(prev.Origin, src) {
+			name = name + "-" + shortHash(src)
+		} else if !known {
+			if _, err := os.Stat(filepath.Join(paths.Skills(), name)); err == nil {
+				name = name + "-" + shortHash(src)
+			}
+		}
+		dst := filepath.Join(paths.Skills(), name)
+		if err := os.RemoveAll(dst); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := moveDir(src, dst); err != nil {
+			errs = append(errs, fmt.Errorf("move %s: %w", src, err))
+			continue
+		}
+		manifest[name] = ManifestEntry{Origin: src, MovedAt: time.Now().UTC()}
+		moved = append(moved, MoveResult{From: src, To: dst})
+	}
+	if len(moved) > 0 {
+		if err := saveManifest(manifest); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return moved, errors.Join(errs...)
+}
+
+// Inject copies a store skill into repoDir/.claude/skills for a session and
+// records the session in the copy's marker file. If a real (non-gavrio) skill
+// with that folder name is already there, it is left alone and "" is returned.
+func Inject(s Skill, repoDir, sessionID string) (string, error) {
+	dst := filepath.Join(paths.RepoSkills(repoDir), s.Name)
+	if _, err := os.Stat(dst); err == nil {
+		if !IsInjected(dst) {
+			return "", nil
+		}
+	} else {
+		src := s.Dir
+		if real, err := filepath.EvalSymlinks(src); err == nil {
+			src = real // WalkDir does not descend into a symlinked root
+		}
+		if err := copyDir(src, dst); err != nil {
+			_ = os.RemoveAll(dst)
+			return "", err
+		}
+	}
+	ids := readMarker(dst)
+	if !slices.Contains(ids, sessionID) {
+		ids = append(ids, sessionID)
+	}
+	return dst, writeMarker(dst, ids)
+}
+
+// Release removes a session from an injected copy, deleting the copy once no
+// session uses it. Folders without the marker are never touched.
+func Release(dir, sessionID string) error {
+	if !IsInjected(dir) {
+		return nil
+	}
+	var keep []string
+	for _, id := range readMarker(dir) {
+		if id != sessionID {
+			keep = append(keep, id)
+		}
+	}
+	if len(keep) > 0 {
+		return writeMarker(dir, keep)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	// Remove .claude/skills if gavrio left it empty.
+	parent := filepath.Dir(dir)
+	if ents, err := os.ReadDir(parent); err == nil && len(ents) == 0 {
+		_ = os.Remove(parent)
+	}
+	return nil
+}
+
+func readMarker(dir string) []string {
+	f, err := os.Open(filepath.Join(dir, InjectedMarker))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var ids []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if l := strings.TrimSpace(sc.Text()); l != "" {
+			ids = append(ids, l)
+		}
+	}
+	return ids
+}
+
+func writeMarker(dir string, ids []string) error {
+	return os.WriteFile(filepath.Join(dir, InjectedMarker), []byte(strings.Join(ids, "\n")+"\n"), 0o644)
+}
+
+// ---- file helpers ----
+
+func moveDir(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	// Cross-device, symlinked or locked: copy then delete.
+	real := src
+	if r, err := filepath.EvalSymlinks(src); err == nil {
+		real = r
+	}
+	if err := copyDir(real, dst); err != nil {
+		_ = os.RemoveAll(dst)
+		return err
+	}
+	return os.RemoveAll(src)
+}
+
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if d.Name() == InjectedMarker {
+			return nil
+		}
+		return CopyFile(p, target)
+	})
+}
+
+// CopyFile copies one file, creating parent folders.
+func CopyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// WriteFileAtomic writes via a temp file and rename.
+func WriteFileAtomic(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+func shortHash(s string) string {
+	h := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(s))))
+	return hex.EncodeToString(h[:])[:6]
+}
