@@ -9,11 +9,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gavrio/internal/claude"
-	"gavrio/internal/config"
-	"gavrio/internal/embed"
-	"gavrio/internal/hookrun"
-	"gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/claude"
+	"github.com/ariroffe72/gavrio/internal/config"
+	"github.com/ariroffe72/gavrio/internal/embed"
+	"github.com/ariroffe72/gavrio/internal/hookrun"
+	"github.com/ariroffe72/gavrio/internal/paths"
 )
 
 var (

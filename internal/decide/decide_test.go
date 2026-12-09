@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"gavrio/internal/config"
+	"github.com/ariroffe72/gavrio/internal/config"
 )
 
 func TestChooseSystemOne(t *testing.T) {

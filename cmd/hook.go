@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gavrio/internal/claude"
-	"gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/claude"
+	"github.com/ariroffe72/gavrio/internal/paths"
 )
 
 var (

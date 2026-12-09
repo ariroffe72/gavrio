@@ -20,8 +20,8 @@ import (
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/pipelines"
 
-	"gavrio/internal/paths"
-	"gavrio/internal/skills"
+	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/skills"
 )
 
 const indexVersion = 1

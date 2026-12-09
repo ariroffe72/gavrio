@@ -3,13 +3,62 @@
 gavrio keeps all of your coding-agent skills in one place and, on every
 prompt, puts only the few that fit in front of the agent.
 
+## Install
+
+**macOS / Linux** (also Git Bash on Windows):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ariroffe72/gavrio/main/install.sh | sh
+```
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/ariroffe72/gavrio/main/install.ps1 | iex
+```
+
+**Go** (1.27+; builds from source, needs a few GB of free RAM for the embedding backend):
+
+```sh
+go install github.com/ariroffe72/gavrio@latest
+```
+
+**Prebuilt binaries:** download the archive for your platform from
+[Releases](https://github.com/ariroffe72/gavrio/releases/latest) and check it
+against `checksums.txt`.
+
+| Platform | Archive |
+| --- | --- |
+| macOS, Apple Silicon | `gavrio_darwin_arm64.tar.gz` |
+| macOS, Intel | `gavrio_darwin_amd64.tar.gz` |
+| Linux x86_64 | `gavrio_linux_amd64.tar.gz` |
+| Linux ARM64 | `gavrio_linux_arm64.tar.gz` |
+| Windows x86_64 | `gavrio_windows_amd64.zip` |
+| Windows ARM64 | `gavrio_windows_arm64.zip` |
+
+The scripts verify the download against the release's `checksums.txt` and
+install to `~/.local/bin` (override with `GAVRIO_INSTALL_DIR`; pin a version
+with `GAVRIO_VERSION=v0.1.0`). The shell script leaves your PATH alone and
+tells you if the folder is missing from it; the PowerShell script adds it to
+your user PATH (set `GAVRIO_NO_MODIFY_PATH=1` to skip that). Check the install
+with `gavrio --version`.
+
+### Releasing
+
+Push a version tag and GitHub Actions builds every platform with
+[GoReleaser](.goreleaser.yaml) and publishes the archives and `checksums.txt`:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
 ## Setup
 
 ```sh
 gavrio init
 ```
 
-`init`:
+Then restart your coding agent. `init`:
 
 1. Asks for the decision-model provider, model and API key and saves them to
    `~/.gavrio/config.json` (owner-only). Defaults: OpenRouter, `jev-latest`.

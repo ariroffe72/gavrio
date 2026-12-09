@@ -22,7 +22,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/paths"
 )
 
 // InjectedMarker is written into every skill folder gavrio copies into a repo.

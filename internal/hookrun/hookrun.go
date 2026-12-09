@@ -20,11 +20,11 @@ import (
 	"strings"
 	"time"
 
-	"gavrio/internal/config"
-	"gavrio/internal/decide"
-	"gavrio/internal/embed"
-	"gavrio/internal/paths"
-	"gavrio/internal/skills"
+	"github.com/ariroffe72/gavrio/internal/config"
+	"github.com/ariroffe72/gavrio/internal/decide"
+	"github.com/ariroffe72/gavrio/internal/embed"
+	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/skills"
 )
 
 // Input is the JSON Claude Code sends a hook on stdin (fields gavrio uses).

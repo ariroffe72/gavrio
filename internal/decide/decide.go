@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"gavrio/internal/config"
+	"github.com/ariroffe72/gavrio/internal/config"
 )
 
 // Candidate is a skill offered to the decision model.

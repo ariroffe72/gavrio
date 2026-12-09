@@ -1,0 +1,60 @@
+# Release builds for every OS/arch. Run by .github/workflows/release.yml on
+# each pushed v* tag. Local dry run: goreleaser release --snapshot --clean
+version: 2
+
+project_name: gavrio
+
+builds:
+  - id: gavrio
+    main: .
+    binary: gavrio
+    env:
+      - CGO_ENABLED=0 # Hugot's Go backend is pure Go: static binaries, no native libs
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/ariroffe72/gavrio/cmd.version={{ .Tag }}
+
+archives:
+  - id: gavrio
+    # Version-less names, so releases/latest/download/<name> always works:
+    # gavrio_darwin_arm64.tar.gz, gavrio_linux_amd64.tar.gz, gavrio_windows_amd64.zip ...
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: github
+  filters:
+    exclude: ["^docs:", "^test:", "^chore:"]
+
+release:
+  github:
+    owner: ariroffe72
+    name: gavrio
+
+# Homebrew: create the repo github.com/ariroffe72/homebrew-tap, add a
+# HOMEBREW_TAP_TOKEN secret (a token that can push to it), then uncomment.
+# Users get: brew install ariroffe72/tap/gavrio
+# homebrew_casks:
+#   - name: gavrio
+#     repository:
+#       owner: ariroffe72
+#       name: homebrew-tap
+#       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+#     homepage: https://github.com/ariroffe72/gavrio
+#     description: Load the right skills into your coding agent, per prompt
+#     hooks:
+#       post:
+#         install: |
+#           if OS.mac?
+#             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/gavrio"]
+#           end

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"gavrio/internal/paths"
-	"gavrio/internal/skills"
+	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/skills"
 )
 
 // Hook events gavrio installs, mapped to the `gavrio run claude <arg>` handler.

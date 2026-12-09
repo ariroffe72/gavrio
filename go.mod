@@ -1,4 +1,4 @@
-module gavrio
+module github.com/ariroffe72/gavrio
 
 go 1.27.0
 

@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gavrio/internal/paths"
-	"gavrio/internal/skills"
+	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/skills"
 )
 
 // installRuntime copies the running gavrio binary to ~/.gavrio/bin, the

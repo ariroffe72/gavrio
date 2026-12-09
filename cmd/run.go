@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gavrio/internal/hookrun"
+	"github.com/ariroffe72/gavrio/internal/hookrun"
 )
 
 // runCmd is what the installed hooks execute. It reads the hook payload on

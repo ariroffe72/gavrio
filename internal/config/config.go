@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/paths"
 )
 
 // Known System One providers and their base URLs. gavrio POSTs to
