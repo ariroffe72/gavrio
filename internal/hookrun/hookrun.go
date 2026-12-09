@@ -24,7 +24,10 @@ import (
 	"github.com/ariroffe72/gavrio/internal/decide"
 	"github.com/ariroffe72/gavrio/internal/embed"
 	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/savings"
 	"github.com/ariroffe72/gavrio/internal/skills"
+	"github.com/ariroffe72/gavrio/internal/stats"
+	"github.com/ariroffe72/gavrio/internal/tokens"
 )
 
 // Input is the JSON Claude Code sends a hook on stdin (fields gavrio uses).
@@ -90,6 +93,9 @@ func Sync(ctx context.Context, cfg config.Config, repoDir string) (SyncResult, e
 			errs = append(errs, err.Error())
 		}
 	}
+	if _, err := embed.RemoveLegacy(); err != nil {
+		errs = append(errs, "remove old embedding model: "+err.Error())
+	}
 	rebuilt, n, err := embed.Rebuild(ctx, cfg.EmbeddingModel)
 	res.Rebuilt, res.Indexed = rebuilt, n
 	if err != nil {
@@ -116,6 +122,18 @@ func SessionStart(ctx context.Context, in Input, lg *log.Logger) {
 		lg.Printf("session-start: %v", err)
 	}
 	lg.Printf("session-start: session=%s cwd=%s indexed=%d rebuilt=%v", in.SessionID, in.CWD, res.Indexed, res.Rebuilt)
+
+	// Record the skill metadata this session no longer loads. A resumed or
+	// compacted session reloads its context too, so each start counts.
+	inv, err := savings.Compute()
+	if err != nil {
+		lg.Printf("session-start: savings: %v", err)
+		return
+	}
+	record(lg, stats.Event{
+		Kind: stats.KindSession, Agent: "claude", Session: in.SessionID,
+		Skills: inv.Unique(), ListingTokens: inv.ListingTokens,
+	})
 }
 
 // PromptSubmit handles the UserPromptSubmit hook. It writes the hook's JSON
@@ -138,20 +156,9 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 	if len(idx.Entries) == 0 {
 		return
 	}
-	emb, err := embed.NewEmbedder(ctx, idx.Model)
+	hits, err := nearest(ctx, idx, in.Prompt, cfg.Candidates)
 	if err != nil {
 		lg.Printf("prompt-submit: %v", err)
-		return
-	}
-	vecs, err := emb.Embed(ctx, []string{in.Prompt})
-	emb.Close()
-	if err != nil {
-		lg.Printf("prompt-submit: embed: %v", err)
-		return
-	}
-	hits, err := idx.Search(vecs[0], cfg.Candidates)
-	if err != nil {
-		lg.Printf("prompt-submit: search: %v", err)
 		return
 	}
 	embedDur := time.Since(start)
@@ -165,6 +172,7 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		lg.Printf("prompt-submit: %v", err)
 		return
 	}
+	record(lg, stats.Event{Kind: stats.KindPrompt, Agent: "claude", Session: in.SessionID})
 	if len(choices) == 0 {
 		lg.Printf("prompt-submit: session=%s no skill (embed %v, total %v)", in.SessionID, embedDur, time.Since(start))
 		return
@@ -172,6 +180,7 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 
 	st := loadState(in.SessionID)
 	var added []skills.Skill
+	listingBack := 0 // listing lines the agent gains for skills new to this session
 	for _, c := range choices {
 		s, err := skills.Get(c.Name)
 		if err != nil {
@@ -186,9 +195,17 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		if dst == "" {
 			continue // a real repo skill of that name is already present
 		}
-		if !slices.Contains(st.Injected, dst) {
-			st.Injected = append(st.Injected, dst)
+		if slices.Contains(st.Injected, dst) {
+			// Already in the repo and announced earlier this session.
+			lg.Printf("prompt-submit: session=%s %s already added (confidence %.2f)", in.SessionID, c.Name, c.Confidence)
+			continue
 		}
+		st.Injected = append(st.Injected, dst)
+		title := s.Title
+		if title == "" {
+			title = s.Name
+		}
+		listingBack += tokens.Count(tokens.ListingLine(title, s.Description))
 		s.Dir = dst
 		added = append(added, s)
 		lg.Printf("prompt-submit: session=%s injected %s (confidence %.2f)", in.SessionID, c.Name, c.Confidence)
@@ -201,16 +218,17 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		return
 	}
 
+	// Kept short on purpose: the description already reaches the agent through
+	// its skill listing once the skill is in .claude/skills.
 	var b strings.Builder
-	b.WriteString("gavrio selected these skills for this prompt and added them to the project's .claude/skills folder:\n")
+	b.WriteString("gavrio added skills for this prompt (use if relevant):\n")
 	for _, s := range added {
 		title := s.Title
 		if title == "" {
 			title = s.Name
 		}
-		fmt.Fprintf(&b, "- %s (%s): %s\n", title, filepath.ToSlash(filepath.Join(s.Dir, "SKILL.md")), oneLine(s.Description))
+		fmt.Fprintf(&b, "- %s: %s\n", title, skillPath(in.CWD, s.Dir))
 	}
-	b.WriteString("Use the Skill tool for them, or read the SKILL.md at the path shown, when they help with the request.")
 	out := map[string]any{
 		"hookSpecificOutput": map[string]any{
 			"hookEventName":     "UserPromptSubmit",
@@ -218,6 +236,60 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		},
 	}
 	_ = json.NewEncoder(w).Encode(out)
+
+	// What this put back into the session: the notice above plus the
+	// listing lines of newly added skills.
+	names := make([]string, len(added))
+	for i, s := range added {
+		names[i] = s.Name
+	}
+	record(lg, stats.Event{
+		Kind: stats.KindInject, Agent: "claude", Session: in.SessionID,
+		Injected: names, InjectedTokens: tokens.Count(b.String()) + listingBack,
+	})
+}
+
+// nearest returns the k skills closest to the prompt. When the whole store
+// fits in k, every skill goes to the decision model anyway, so it skips
+// opening the embedding model at all.
+func nearest(ctx context.Context, idx *embed.Index, prompt string, k int) ([]embed.Hit, error) {
+	if len(idx.Entries) <= k {
+		hits := make([]embed.Hit, len(idx.Entries))
+		for i, e := range idx.Entries {
+			hits[i] = embed.Hit{Entry: e}
+		}
+		return hits, nil
+	}
+	emb, err := embed.NewEmbedder(ctx, idx.Model)
+	if err != nil {
+		return nil, err
+	}
+	vecs, err := emb.Embed(ctx, []string{prompt})
+	emb.Close()
+	if err != nil {
+		return nil, fmt.Errorf("embed: %w", err)
+	}
+	hits, err := idx.Search(vecs[0], k)
+	if err != nil {
+		return nil, fmt.Errorf("search: %w", err)
+	}
+	return hits, nil
+}
+
+// skillPath is the SKILL.md path relative to the session folder when
+// possible (shorter, fewer tokens), else absolute.
+func skillPath(cwd, dir string) string {
+	p := filepath.Join(dir, "SKILL.md")
+	if rel, err := filepath.Rel(cwd, p); err == nil && !strings.HasPrefix(rel, "..") {
+		p = rel
+	}
+	return filepath.ToSlash(p)
+}
+
+func record(lg *log.Logger, e stats.Event) {
+	if err := stats.Append(e); err != nil {
+		lg.Printf("stats: %v", err)
+	}
 }
 
 // SessionEnd handles the SessionEnd hook.
@@ -268,5 +340,3 @@ func saveState(sessionID string, st state) error {
 func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
-
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

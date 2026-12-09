@@ -3,6 +3,32 @@
 gavrio keeps all of your coding-agent skills in one place and, on every
 prompt, puts only the few that fit in front of the agent.
 
+## Why gavrio
+
+Coding agents choose skills themselves. To do that, they load the name and
+description of every installed skill into every session, whether or not the
+session needs any of them. gavrio takes that choice out of the agent's context:
+a separate process picks the skills that fit each prompt, and the agent only
+ever sees those.
+
+- **Less context spent on skill listings.** The agent no longer carries the
+  metadata of every skill in every session and on every turn. Run
+  `gavrio save` to see how many tokens that keeps out on your machine.
+- **Less repeated compaction.** A smaller fixed context leaves more room for
+  the actual work before the agent has to compact.
+- **Hundreds of skills, no per-repo management.** All skills live in one
+  store (`~/.gavrio/skills`). Install as many as you like; the context cost
+  stays the same, and you never curate which skills each repo carries.
+- **A few focused skills work better than a long menu.** gavrio hands the
+  agent two or three relevant skills for the task at hand. The SkillsBench
+  paper reports that a small set of well-chosen skills is more effective than
+  a large catalogue.
+- **Good for smaller models.** On a small context window, a long skill
+  listing takes a large share of what's available. gavrio removes that cost.
+- **Consistent across agents.** Every agent hooked into gavrio gives up its
+  own skill selection, so the same prompt gets the same skills whichever
+  coding harness you use it in.
+
 ## Install
 
 **macOS / Linux** (also Git Bash on Windows):
@@ -17,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/ariroffe72/gavrio/main/install.sh |
 irm https://raw.githubusercontent.com/ariroffe72/gavrio/main/install.ps1 | iex
 ```
 
-**Go** (1.27+; builds from source, needs a few GB of free RAM for the embedding backend):
+**Go** (1.27+; builds from source):
 
 ```sh
 go install github.com/ariroffe72/gavrio@latest
@@ -70,8 +96,8 @@ Then restart your coding agent. `init`:
    Non-interactive: `gavrio init --provider openrouter --model jev-latest --api-key sk-... --yes`.
    `GAVRIO_API_KEY` overrides the stored key.
 2. Copies the gavrio binary to `~/.gavrio/bin/`, the fixed path the hooks call.
-3. Downloads the local embedding model (`KnightsAnalytics/all-MiniLM-L6-v2`,
-   ONNX) to `~/.gavrio/models/`.
+3. Downloads the local embedding model (`minishlab/potion-base-8M`, a
+   ~30 MB model2vec static model) to `~/.gavrio/models/`.
 4. Detects coding agents (for now Claude Code, via `~/.claude/settings.json`)
    and runs `gavrio hook <agent>` for each.
 5. Moves your global skills (`~/.claude/skills/*`) into `~/.gavrio/skills/`
@@ -90,12 +116,37 @@ kept; running it again replaces gavrio's hooks instead of duplicating them.
 | `UserPromptSubmit` | Embeds the prompt, takes the 10 nearest skills, asks the decision model to pick at most 3 above the threshold (or none), copies them into `<repo>/.claude/skills/` and tells the agent about them. |
 | `SessionEnd` | Removes the skills that session copied into the repo. |
 
+## `gavrio save`
+
+Shows the tokens gavrio keeps out of your agent's context:
+
+- **Kept out per session:** the listing lines (`- name: description`) of every
+  unique skill in the store. The same skill moved in from several repos is
+  counted once.
+- **Since install:** the hooks log each session start and each injection to
+  `~/.gavrio/stats.jsonl`. The report totals the listing tokens kept out of
+  every session, subtracts what gavrio added back (its notice plus the listing
+  lines of injected skills), and shows the net. It also shows the listing
+  multiplied by prompts routed, since agents resend their context each turn
+  (before any prompt caching).
+
+`gavrio save --json` gives the same report as JSON; `--top N` sets how many of
+the largest skills to list. Counts are estimates from the `o200k_base`
+tokenizer, since Claude's tokenizer isn't public. Claude usually counts
+somewhat more tokens for the same text, so real savings tend to be higher.
+
 ## How search works
 
-Skill names and descriptions are batch-embedded locally with Hugot's pure Go
-backend, L2-normalised, and saved with `encoding/gob` to `~/.gavrio/skills.idx`
-alongside a content hash, so unchanged skills are never re-embedded. A prompt is
-matched by dot product against every vector.
+Skill names and descriptions are embedded locally with a
+[model2vec](https://github.com/MinishLab/model2vec) static model: text is split
+into WordPiece tokens and its vector is the normalised mean of those tokens'
+rows in the model's embedding table. gavrio reads only the rows it needs
+straight from `model.safetensors`, so there is no ML runtime and a prompt hook
+uses a few MB of memory. Vectors are saved with `encoding/gob` to
+`~/.gavrio/skills.idx` alongside a content hash, so unchanged skills are never
+re-embedded. A prompt is matched by dot product against every vector; when the
+whole store fits in `candidates`, every skill goes to the decision model and
+the prompt is not embedded at all.
 
 ## Files
 
@@ -108,6 +159,7 @@ matched by dot product against every vector.
   skills.idx       embeddings index
   manifest.json    where each stored skill was moved from
   sessions/        skills each live session copied into a repo
+  stats.jsonl      sessions and injections, for `gavrio save`
   logs/hooks.log   hook log (hooks never fail the agent; errors land here)
 ```
 

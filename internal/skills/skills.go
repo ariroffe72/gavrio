@@ -140,6 +140,9 @@ func loadManifest() map[string]ManifestEntry {
 	return m
 }
 
+// Manifest returns where each stored skill was moved from, by store name.
+func Manifest() map[string]ManifestEntry { return loadManifest() }
+
 func saveManifest(m map[string]ManifestEntry) error {
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -215,11 +218,7 @@ func Inject(s Skill, repoDir, sessionID string) (string, error) {
 			return "", nil
 		}
 	} else {
-		src := s.Dir
-		if real, err := filepath.EvalSymlinks(src); err == nil {
-			src = real // WalkDir does not descend into a symlinked root
-		}
-		if err := copyDir(src, dst); err != nil {
+		if err := copyDir(s.Dir, dst); err != nil {
 			_ = os.RemoveAll(dst)
 			return "", err
 		}
@@ -295,21 +294,39 @@ func moveDir(src, dst string) error {
 	return os.RemoveAll(src)
 }
 
+// copyDir copies a folder, following symlinks and Windows junctions (Go's
+// WalkDir and EvalSymlinks treat a junction as a plain file).
 func copyDir(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	ents, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if e.Name() == InjectedMarker {
+			continue
+		}
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		isDir := e.IsDir()
+		if e.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			info, err := os.Stat(from)
+			if err != nil {
+				return err
+			}
+			isDir = info.IsDir()
+		}
+		if isDir {
+			err = copyDir(from, to)
+		} else {
+			err = CopyFile(from, to)
+		}
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if d.Name() == InjectedMarker {
-			return nil
-		}
-		return CopyFile(p, target)
-	})
+	}
+	return nil
 }
 
 // CopyFile copies one file, creating parent folders.

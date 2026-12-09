@@ -1,30 +1,45 @@
-// Package embed embeds skill descriptions locally with Hugot's pure Go
-// backend and keeps them in a gob-encoded .idx file for dot-product search.
+// Package embed embeds skill descriptions with a model2vec static embedding
+// model and keeps them in a gob-encoded .idx file for dot-product search.
+//
+// A static model is a table with one vector per vocabulary piece: a text's
+// embedding is the mean of its pieces' rows. gavrio reads only the rows a
+// text uses straight from model.safetensors, so embedding a prompt needs a
+// few MB of memory and no ML runtime.
 package embed
 
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/gob"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/knights-analytics/hugot"
-	"github.com/knights-analytics/hugot/pipelines"
+	"time"
 
 	"github.com/ariroffe72/gavrio/internal/paths"
 	"github.com/ariroffe72/gavrio/internal/skills"
 )
 
-const indexVersion = 1
+// indexVersion 2: model2vec vectors (version 1 held MiniLM ONNX vectors).
+const indexVersion = 2
+
+// maxTokens caps the pieces embedded per text, as model2vec does.
+const maxTokens = 512
+
+// modelFiles are what a model2vec repo needs locally.
+var modelFiles = []string{"vocab.txt", "model.safetensors", "config.json"}
+
+// LegacyModel is the ONNX model older gavrio versions downloaded.
+const LegacyModel = "KnightsAnalytics/all-MiniLM-L6-v2"
 
 // ModelDir is where a Hugging Face model repo is stored locally.
 func ModelDir(model string) string {
@@ -32,87 +47,175 @@ func ModelDir(model string) string {
 }
 
 func modelPresent(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, "tokenizer.json")); err != nil {
-		return false
+	for _, f := range modelFiles {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			return false
+		}
 	}
-	_, err := os.Stat(filepath.Join(dir, "model.onnx"))
-	return err == nil
+	return true
 }
 
-// EnsureModel downloads the ONNX embedding model if it is not already local.
+// RemoveLegacy deletes the ONNX model older gavrio versions downloaded, and
+// reports whether there was one.
+func RemoveLegacy() (bool, error) {
+	dir := ModelDir(LegacyModel)
+	if _, err := os.Stat(dir); err != nil {
+		return false, nil
+	}
+	return true, os.RemoveAll(dir)
+}
+
+// EnsureModel downloads the model2vec model if it is not already local.
 func EnsureModel(ctx context.Context, model string) (string, error) {
 	dir := ModelDir(model)
 	if modelPresent(dir) {
 		return dir, nil
 	}
-	if err := os.MkdirAll(paths.Models(), 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	opts := hugot.NewDownloadOptions()
-	opts.OnnxFilePath = "model.onnx"
-	// Download through a scratch cache we delete afterwards, instead of
-	// leaving a second copy of the model in ~/.cache/huggingface.
-	cache, err := os.MkdirTemp(paths.Models(), ".download-")
-	if err != nil {
-		return "", err
+	base := strings.TrimRight(os.Getenv("HF_ENDPOINT"), "/")
+	if base == "" {
+		base = "https://huggingface.co"
 	}
-	defer os.RemoveAll(cache)
-	opts.CacheDir = cache
-	// The downloader logs harmless lock-file warnings on Windows; hide them.
-	log.SetOutput(io.Discard)
-	defer log.SetOutput(os.Stderr)
-	got, err := hugot.DownloadModel(ctx, model, paths.Models(), opts)
-	if err != nil {
-		return "", fmt.Errorf("download %s: %w", model, err)
+	for _, f := range modelFiles {
+		dst := filepath.Join(dir, f)
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		url := fmt.Sprintf("%s/%s/resolve/main/%s", base, model, f)
+		if err := download(ctx, url, dst); err != nil {
+			return "", fmt.Errorf("download %s: %w", model, err)
+		}
 	}
-	return got, nil
+	return dir, nil
 }
 
-// Embedder wraps a Hugot feature-extraction pipeline.
+func download(ctx context.Context, url, dst string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "gavrio")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", url, resp.Status)
+	}
+	tmp := dst + ".part"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// Embedder embeds text with a local model2vec model.
 type Embedder struct {
-	session  *hugot.Session
-	pipeline *pipelines.FeatureExtractionPipeline
+	tok    *wordPiece
+	f      *os.File
+	offset int64 // file offset of the embedding table
+	rows   int
+	dim    int
 }
 
-// NewEmbedder loads a local model with the pure Go backend.
-func NewEmbedder(ctx context.Context, model string) (*Embedder, error) {
+// NewEmbedder opens a local model. It reads the vocabulary and the
+// safetensors header, not the embedding table.
+func NewEmbedder(_ context.Context, model string) (*Embedder, error) {
 	dir := ModelDir(model)
 	if !modelPresent(dir) {
 		return nil, fmt.Errorf("embedding model %s not found in %s (run `gavrio init`)", model, dir)
 	}
-	session, err := hugot.NewGoSession(ctx)
+	tok, err := loadWordPiece(filepath.Join(dir, "vocab.txt"))
 	if err != nil {
 		return nil, err
 	}
-	cfg := hugot.FeatureExtractionConfig{
-		ModelPath:    dir,
-		Name:         "gavrio-embed",
-		OnnxFilename: "model.onnx",
-	}
-	p, err := hugot.NewPipeline(session, cfg)
+	f, err := os.Open(filepath.Join(dir, "model.safetensors"))
 	if err != nil {
-		_ = session.Destroy()
 		return nil, err
 	}
-	return &Embedder{session: session, pipeline: p}, nil
+	e := &Embedder{tok: tok, f: f}
+	if err := e.readHeader(); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%s: %w", model, err)
+	}
+	return e, nil
 }
 
-// Close releases the Hugot session.
-func (e *Embedder) Close() { _ = e.session.Destroy() }
+// readHeader finds the float32 "embeddings" tensor in the safetensors file.
+func (e *Embedder) readHeader() error {
+	var n uint64
+	if err := binary.Read(e.f, binary.LittleEndian, &n); err != nil {
+		return err
+	}
+	if n > 100<<20 {
+		return errors.New("safetensors header too large")
+	}
+	hdr := make([]byte, n)
+	if _, err := io.ReadFull(e.f, hdr); err != nil {
+		return err
+	}
+	var tensors map[string]json.RawMessage
+	if err := json.Unmarshal(hdr, &tensors); err != nil {
+		return err
+	}
+	raw, ok := tensors["embeddings"]
+	if !ok {
+		return errors.New("no embeddings tensor (not a model2vec model?)")
+	}
+	var t struct {
+		Dtype   string  `json:"dtype"`
+		Shape   []int   `json:"shape"`
+		Offsets []int64 `json:"data_offsets"`
+	}
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return err
+	}
+	if t.Dtype != "F32" || len(t.Shape) != 2 || len(t.Offsets) != 2 {
+		return fmt.Errorf("unsupported embeddings tensor %s %v", t.Dtype, t.Shape)
+	}
+	e.rows, e.dim = t.Shape[0], t.Shape[1]
+	e.offset = 8 + int64(n) + t.Offsets[0]
+	return nil
+}
 
-// Embed batch-embeds texts and returns L2-normalised vectors.
-func (e *Embedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	const batch = 32
-	out := make([][]float32, 0, len(texts))
-	for i := 0; i < len(texts); i += batch {
-		j := min(i+batch, len(texts))
-		res, err := e.pipeline.RunPipeline(ctx, texts[i:j])
-		if err != nil {
-			return nil, err
+// Close releases the model file.
+func (e *Embedder) Close() { _ = e.f.Close() }
+
+// Embed returns one L2-normalised vector per text.
+func (e *Embedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	buf := make([]byte, 4*e.dim)
+	for i, text := range texts {
+		sum := make([]float32, e.dim)
+		for _, id := range e.tok.ids(text, maxTokens) {
+			if int(id) >= e.rows {
+				continue
+			}
+			if _, err := e.f.ReadAt(buf, e.offset+int64(id)*int64(len(buf))); err != nil {
+				return nil, err
+			}
+			for j := range sum {
+				sum[j] += math.Float32frombits(binary.LittleEndian.Uint32(buf[4*j:]))
+			}
 		}
-		for _, v := range res.Embeddings {
-			out = append(out, Normalize(v))
-		}
+		// The mean and the sum point the same way, so normalising the sum
+		// gives the model2vec (normalised mean) vector.
+		out[i] = Normalize(sum)
 	}
 	return out, nil
 }
@@ -164,7 +267,8 @@ func ContentHash(model string, ss []skills.Skill) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Load reads the index from disk.
+// Load reads the index from disk. An index from an older format is an
+// error; the next Rebuild replaces it.
 func Load() (*Index, error) {
 	f, err := os.Open(paths.Index())
 	if err != nil {
@@ -174,6 +278,9 @@ func Load() (*Index, error) {
 	var idx Index
 	if err := gob.NewDecoder(f).Decode(&idx); err != nil {
 		return nil, err
+	}
+	if idx.Version != indexVersion {
+		return nil, fmt.Errorf("index format %d is out of date (rebuilt at the next session start)", idx.Version)
 	}
 	return &idx, nil
 }
@@ -197,19 +304,23 @@ func save(idx *Index) error {
 	return os.Rename(tmp, paths.Index())
 }
 
-// Rebuild re-embeds the store if its content hash changed. It reports
-// whether the index was rewritten and how many skills it holds.
+// Rebuild re-embeds the store if its content hash changed, downloading the
+// model first if needed. It reports whether the index was rewritten and how
+// many skills it holds.
 func Rebuild(ctx context.Context, model string) (bool, int, error) {
 	ss, err := skills.List()
 	if err != nil {
 		return false, 0, err
 	}
 	hash := ContentHash(model, ss)
-	if old, err := Load(); err == nil && old.ContentHash == hash && old.Version == indexVersion {
+	if old, err := Load(); err == nil && old.ContentHash == hash {
 		return false, len(old.Entries), nil
 	}
 	idx := &Index{Version: indexVersion, Model: model, ContentHash: hash}
 	if len(ss) > 0 {
+		if _, err := EnsureModel(ctx, model); err != nil {
+			return false, 0, err
+		}
 		emb, err := NewEmbedder(ctx, model)
 		if err != nil {
 			return false, 0, err

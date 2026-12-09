@@ -20,7 +20,11 @@ var Providers = map[string]string{
 const (
 	DefaultProvider       = "openrouter"
 	DefaultModel          = "jev-latest"
-	DefaultEmbeddingModel = "KnightsAnalytics/all-MiniLM-L6-v2"
+	DefaultEmbeddingModel = "minishlab/potion-base-8M"
+
+	// legacyEmbeddingModel is the ONNX model older versions used; the pure Go
+	// embedder cannot run it, so configs naming it move to the default.
+	legacyEmbeddingModel = "KnightsAnalytics/all-MiniLM-L6-v2"
 )
 
 type Config struct {
@@ -31,7 +35,7 @@ type Config struct {
 	Threshold      float64 `json:"threshold"`       // minimum decision-model confidence (0-1)
 	Candidates     int     `json:"candidates"`      // nearest neighbours sent to the decision model
 	MaxSkills      int     `json:"max_skills"`      // skills copied into the repo per prompt
-	EmbeddingModel string  `json:"embedding_model"` // Hugging Face repo of the ONNX embedding model
+	EmbeddingModel string  `json:"embedding_model"` // Hugging Face repo of the model2vec embedding model
 }
 
 func Default() Config {
@@ -72,7 +76,7 @@ func Load() (Config, error) {
 	if c.MaxSkills <= 0 {
 		c.MaxSkills = d.MaxSkills
 	}
-	if c.EmbeddingModel == "" {
+	if c.EmbeddingModel == "" || c.EmbeddingModel == legacyEmbeddingModel {
 		c.EmbeddingModel = d.EmbeddingModel
 	}
 	if k := os.Getenv("GAVRIO_API_KEY"); k != "" {

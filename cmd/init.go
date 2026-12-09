@@ -36,7 +36,7 @@ var initCmd = &cobra.Command{
 
   1. Choose the decision model provider, model and API key (saved to ~/.gavrio/config.json).
   2. Install the gavrio runtime the hooks call (~/.gavrio/bin).
-  3. Download the local embedding model (Hugot, pure Go backend).
+  3. Download the local embedding model (model2vec static embeddings, ~30 MB).
   4. Detect your coding agents and run 'gavrio hook <agent>' for each.
   5. Move your global skills into ~/.gavrio/skills and build the search index.`,
 	Args: cobra.NoArgs,
@@ -69,7 +69,13 @@ var initCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Embedding model ready in %s\n\n", dir)
+		fmt.Printf("Embedding model ready in %s\n", dir)
+		if removed, err := embed.RemoveLegacy(); err != nil {
+			fmt.Printf("Could not remove the old embedding model: %v\n", err)
+		} else if removed {
+			fmt.Printf("Removed the old embedding model (%s)\n", embed.LegacyModel)
+		}
+		fmt.Println()
 
 		// 4. Agents.
 		var found []string

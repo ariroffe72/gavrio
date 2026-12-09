@@ -9,7 +9,7 @@ builds:
     main: .
     binary: gavrio
     env:
-      - CGO_ENABLED=0 # Hugot's Go backend is pure Go: static binaries, no native libs
+      - CGO_ENABLED=0 # pure Go: static binaries, no native libs
     goos: [darwin, linux, windows]
     goarch: [amd64, arm64]
     flags: [-trimpath]
