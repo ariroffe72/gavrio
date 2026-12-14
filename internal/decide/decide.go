@@ -82,23 +82,23 @@ func buildRequest(model, prompt string, cands []Candidate) request {
 
 // Choose returns at most cfg.MaxSkills candidates whose probability is at
 // least cfg.Threshold, highest first. An empty result means "no skill".
-func Choose(ctx context.Context, cfg config.Config, prompt string, cands []Candidate) ([]Choice, error) {
+func Choose(ctx context.Context, cfg config.Config, prompt string, cands []Candidate) ([]Choice, int, error) {
 	if len(cands) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if cfg.APIKey == "" {
-		return nil, errors.New("no API key configured (run `gavrio init` or set GAVRIO_API_KEY)")
+		return nil, 0, errors.New("no API key configured (run `gavrio init` or set GAVRIO_API_KEY)")
 	}
 	body, err := json.Marshal(buildRequest(cfg.Model, prompt, cands))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	url := strings.TrimRight(cfg.BaseURL, "/") + "/systemone"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
@@ -106,18 +106,18 @@ func Choose(ctx context.Context, cfg config.Config, prompt string, cands []Candi
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("system one %s: HTTP %d: %s", url, resp.StatusCode, truncate(string(raw), 300))
+		return nil, 0, fmt.Errorf("system one %s: HTTP %d: %s", url, resp.StatusCode, truncate(string(raw), 300))
 	}
 	var out response
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("system one: unexpected response: %s", truncate(string(raw), 300))
+		return nil, 0, fmt.Errorf("system one: unexpected response: %s", truncate(string(raw), 300))
 	}
-	return pick(out, cands, cfg), nil
+	return pick(out, cands, cfg), EstimateTokens(len(body) + len(raw)), nil
 }
 
 // pick maps answers back to candidates and applies threshold and limit.
@@ -148,3 +148,8 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "…"
 }
+
+// EstimateTokens approximates tokens from bytes (about 4 per token for
+// English and JSON). The prompt hook avoids loading a real tokenizer, which
+// would cost tens of MB of memory on every prompt.
+func EstimateTokens(bytes int) int { return (bytes + 3) / 4 }

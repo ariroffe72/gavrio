@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -10,32 +11,39 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ariroffe72/gavrio/internal/config"
 	"github.com/ariroffe72/gavrio/internal/savings"
 	"github.com/ariroffe72/gavrio/internal/stats"
 	"github.com/ariroffe72/gavrio/internal/tokens"
 )
 
 var (
-	saveJSON bool
-	saveTop  int
+	saveJSON    bool
+	saveTop     int
+	saveContext int
 )
+
+// smallStore is the skill count below which the per-skill list is hidden
+// unless --top is given: with few skills it says nothing useful.
+const smallStore = 20
 
 var saveCmd = &cobra.Command{
 	Use:   "save",
-	Short: "Show how many tokens gavrio keeps out of your agent's context",
-	Long: `Show how many tokens gavrio keeps out of your agent's context.
+	Short: "Show how much context gavrio saves your agent, and what it costs",
+	Long: `Show how much context gavrio saves your agent, and what it costs.
 
 Without gavrio, a coding agent loads the name and description of every
-installed skill into each session so it can pick skills itself. gavrio keeps
-those skills in ~/.gavrio/skills instead and only adds back the few chosen for
-each prompt. This reports:
+installed skill at the start of each session so it can pick skills itself.
+gavrio keeps those skills in ~/.gavrio/skills instead, asks a decision model
+which ones each prompt needs, and adds back only those. This reports:
 
-  per session  the listing tokens of every unique skill gavrio manages
-  so far       sessions and prompts seen by the hooks, tokens kept out, and
-               tokens added back by injected skills
+  per session start  the skill list the agent no longer loads
+  since install      sessions and prompts checked, how often skills were
+                     added, context saved (not loaded minus added back), and
+                     the tokens spent on the decision model
 
-Token counts are estimates using the o200k_base tokenizer; Claude's tokenizer
-usually produces somewhat more, so real savings tend to be higher.`,
+Context figures use the o200k_base tokenizer; Claude's usually counts somewhat
+more. Decision-model figures are estimated from request and response size.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		inv, err := savings.Compute()
@@ -46,87 +54,110 @@ usually produces somewhat more, so real savings tend to be higher.`,
 		if err != nil {
 			return err
 		}
+		cfg, _ := config.Load() // only for the decision model's name
 		tot := stats.Sum(events)
-		resent := resentTokens(events)
 		if saveJSON {
-			return printSaveJSON(inv, tot, resent)
+			return printSaveJSON(inv, tot, cfg)
 		}
-		printSave(inv, tot, resent)
+		showTop := 0
+		if cmd.Flags().Changed("top") || inv.Unique() >= smallStore {
+			showTop = saveTop
+		}
+		printSave(inv, tot, cfg, showTop)
 		return nil
 	},
 }
 
-// resentTokens: agents send their context again with every prompt, so the
-// listing kept out of a session is also left out of each prompt's input.
-func resentTokens(events []stats.Event) int {
-	listing := map[string]int{}
-	total := 0
-	for _, e := range events {
-		switch e.Kind {
-		case stats.KindSession:
-			listing[e.Session] = e.ListingTokens
-		case stats.KindPrompt:
-			total += listing[e.Session]
-		}
-	}
-	return total
-}
-
-func printSave(inv savings.Inventory, tot stats.Totals, resent int) {
-	fmt.Println("gavrio save: context kept out of your coding agent")
-	fmt.Println()
+func printSave(inv savings.Inventory, tot stats.Totals, cfg config.Config, top int) {
 	if inv.Unique() == 0 {
-		fmt.Println("No skills in ~/.gavrio/skills yet. Run 'gavrio init', or start an agent session.")
+		fmt.Println("gavrio: no skills in ~/.gavrio/skills yet. Run 'gavrio init', or start an agent session.")
 		return
 	}
-
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	origin := fmt.Sprintf("%d global, %d from repos", inv.Global, inv.Repo)
-	if other := inv.Unique() - inv.Global - inv.Repo; other > 0 {
-		origin += fmt.Sprintf(", %d other", other)
+	fmt.Printf("gavrio: %s (%s tokens) no longer loaded at each session start\n",
+		plural(inv.Unique(), "skill", "skills"), n(inv.ListingTokens))
+	if dup := inv.Folders - inv.Unique(); dup > 0 || inv.Repo > 0 {
+		fmt.Printf("  %d global, %d from repos", inv.Global, inv.Repo)
+		if dup > 0 {
+			fmt.Printf("; %d duplicate copies counted once", dup)
+		}
+		fmt.Println()
 	}
-	if dup := inv.Folders - inv.Unique(); dup > 0 {
-		origin += fmt.Sprintf("; %d duplicate copies counted once", dup)
-	}
-	fmt.Fprintf(w, "Skills managed\t%s\t(%s)\n", n(inv.Unique()), origin)
-	fmt.Fprintf(w, "Kept out per session\t%s tokens\t(names + descriptions the agent no longer loads)\n", n(inv.ListingTokens))
-	w.Flush()
 	fmt.Println()
 
-	if tot.Sessions == 0 {
-		fmt.Println("No sessions recorded yet. Totals appear after your agent's next session.")
+	if tot.Prompts == 0 && tot.Starts == 0 {
+		fmt.Println("Nothing recorded yet. Totals appear after your agent's next session.")
 	} else {
 		fmt.Printf("Since %s\n", tot.Since.Local().Format("Jan 2, 2006"))
-		w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintf(w, "  Sessions\t%s\n", n(tot.Sessions))
-		fmt.Fprintf(w, "  Prompts routed\t%s\n", n(tot.Prompts))
-		fmt.Fprintf(w, "  Kept out of sessions\t%s tokens\n", n(tot.ListingTokens))
-		fmt.Fprintf(w, "  Added back by gavrio\t%s tokens\t(%s)\n", n(tot.InjectedTokens), plural(tot.Injections, "skill added", "skills added"))
-		fmt.Fprintf(w, "  Net context saved\t%s tokens\t%s\n", n(tot.Net()), pct(tot.Net(), tot.ListingTokens))
-		if resent > 0 {
-			fmt.Fprintf(w, "  Input not resent\t%s tokens\t(listing x prompts; before prompt caching)\n", n(resent))
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		sessions := n(tot.Sessions)
+		note := ""
+		if tot.Starts > tot.Sessions {
+			note = fmt.Sprintf("(%s starts, counting resumes and compactions)", n(tot.Starts))
+		}
+		fmt.Fprintf(w, "  Sessions\t%s\t%s\n", sessions, note)
+		fmt.Fprintf(w, "  Prompts checked\t%s\t\n", n(tot.Prompts))
+		if tot.Injections == 0 {
+			fmt.Fprintf(w, "  Skills added\tnone\t(on 0 of %s prompts)\n", n(tot.Prompts))
+		} else {
+			fmt.Fprintf(w, "  Skills added\t%s\t(on %s of %s prompts)\n", n(tot.Injections), n(tot.PromptsAdded), n(tot.Prompts))
+		}
+		saved := fmt.Sprintf("(%s not loaded, %s added back)", n(tot.ListingTokens), n(tot.InjectedTokens))
+		if tot.Net() < 0 {
+			saved = "(more added back than not loaded; this grows with the number of skills)"
+		}
+		fmt.Fprintf(w, "  Context saved\t%s tokens\t%s\n", n(tot.Net()), saved)
+		model := cfg.Model
+		if model == "" {
+			model = "the decision model"
+		}
+		switch {
+		case tot.DecisionPrompts == 0:
+			fmt.Fprintf(w, "  Decision model\tnot measured yet\t(recorded from now on)\n")
+		case tot.DecisionPrompts < tot.Prompts:
+			fmt.Fprintf(w, "  Decision model\t~%s tokens\t(%s, outside your agent; %s of %s prompts measured)\n",
+				n(tot.DecisionTokens), model, n(tot.DecisionPrompts), n(tot.Prompts))
+		default:
+			fmt.Fprintf(w, "  Decision model\t~%s tokens\t(%s, outside your agent)\n", n(tot.DecisionTokens), model)
+		}
+		if tot.SourcedStarts == 0 {
+			fmt.Fprintf(w, "  Compactions\tnot measured yet\t(recorded from now on)\n")
+		} else {
+			fmt.Fprintf(w, "  Compactions\t%s\t(%s per 1,000 prompts; about %.1f%% fewer than without gavrio)\n",
+				n(tot.Compactions), perThousand(tot.Compactions, tot.SourcedPrompts), fewerCompactions(tot, saveContext))
 		}
 		w.Flush()
 	}
 
-	if saveTop > 0 {
+	if inv.Unique() < smallStore {
 		fmt.Println()
-		fmt.Println("Largest skill listings")
-		w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Printf("With %s the saving is small: each adds about %s tokens to every session start,\n",
+			plural(inv.Unique(), "skill", "skills"), n(inv.ListingTokens/inv.Unique()))
+		fmt.Println("so it grows with every skill you add.")
+	}
+
+	if top > 0 {
+		fmt.Println()
+		fmt.Println("Largest skill listings (tokens)")
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		for i, it := range inv.Items {
-			if i == saveTop {
-				fmt.Fprintf(w, "  ... %d more\t\n", len(inv.Items)-saveTop)
+			if i == top {
+				fmt.Fprintf(w, "  ... %d more\t\n", len(inv.Items)-top)
 				break
 			}
-			fmt.Fprintf(w, "  %s\t%s\t%s\n", it.Name, n(it.Tokens), it.Origin)
+			origin := ""
+			if it.Origin != "global" {
+				origin = it.Origin
+			}
+			fmt.Fprintf(w, "  %s\t%s\t%s\n", it.Name, n(it.Tokens), origin)
 		}
 		w.Flush()
 	}
 	fmt.Println()
-	fmt.Printf("Estimates use the %s tokenizer; Claude's usually counts somewhat more.\n", tokens.Encoding)
+	fmt.Printf("Context uses the %s tokenizer (Claude's counts somewhat more); decision-model\n", tokens.Encoding)
+	fmt.Println("tokens are estimated from request size.")
 }
 
-func printSaveJSON(inv savings.Inventory, tot stats.Totals, resent int) error {
+func printSaveJSON(inv savings.Inventory, tot stats.Totals, cfg config.Config) error {
 	type item struct {
 		Name   string `json:"name"`
 		Store  string `json:"store"`
@@ -149,14 +180,23 @@ func printSaveJSON(inv savings.Inventory, tot stats.Totals, resent int) error {
 			"items":                      items,
 		},
 		"totals": map[string]any{
-			"since":                   tot.Since,
-			"sessions":                tot.Sessions,
-			"prompts":                 tot.Prompts,
-			"injections":              tot.Injections,
-			"kept_out_tokens":         tot.ListingTokens,
-			"added_back_tokens":       tot.InjectedTokens,
-			"net_tokens":              tot.Net(),
-			"input_not_resent_tokens": resent,
+			"since":                     tot.Since,
+			"sessions":                  tot.Sessions,
+			"session_starts":            tot.Starts,
+			"prompts":                   tot.Prompts,
+			"prompts_with_skills_added": tot.PromptsAdded,
+			"skills_added":              tot.Injections,
+			"not_loaded_tokens":         tot.ListingTokens,
+			"added_back_tokens":         tot.InjectedTokens,
+			"net_tokens":                tot.Net(),
+			"decision_model":            cfg.Model,
+			"decision_tokens_estimate":  tot.DecisionTokens,
+			"decision_prompts_measured": tot.DecisionPrompts,
+			"compactions":               tot.Compactions,
+			"starts_with_source":        tot.SourcedStarts,
+			"prompts_with_source":       tot.SourcedPrompts,
+			"context_window":            saveContext,
+			"fewer_compactions_pct":     fewerCompactions(tot, saveContext),
 		},
 	}
 	enc := json.NewEncoder(os.Stdout)
@@ -164,7 +204,6 @@ func printSaveJSON(inv savings.Inventory, tot stats.Totals, resent int) error {
 	return enc.Encode(out)
 }
 
-// n formats an integer with thousands separators.
 func n(v int) string {
 	s := strconv.Itoa(v)
 	neg := strings.HasPrefix(s, "-")
@@ -189,19 +228,28 @@ func plural(v int, one, many string) string {
 	return n(v) + " " + many
 }
 
-func pct(part, whole int) string {
-	if whole <= 0 {
-		return ""
+// fewerCompactions estimates how many fewer compactions the agent needs.
+// The agent compacts when work fills the room its fixed context leaves in the
+// window; gavrio frees the listing (net of what it adds back) on every start,
+// so the same work fits in about that share fewer compactions.
+func fewerCompactions(tot stats.Totals, window int) float64 {
+	if tot.Starts == 0 || window <= 0 || tot.Net() <= 0 {
+		return 0
 	}
-	if part < 0 {
-		// Small stores: injected skills can cost more than the listing saved.
-		return "(more added back than kept out; savings grow with the number of skills)"
+	freed := float64(tot.Net()) / float64(tot.Starts)
+	return math.Round(1000*freed/float64(window)) / 10 // percent, one decimal
+}
+
+func perThousand(count, prompts int) string {
+	if prompts == 0 {
+		return "0"
 	}
-	return fmt.Sprintf("(%.0f%% of what would have loaded)", 100*float64(part)/float64(whole))
+	return strconv.FormatFloat(1000*float64(count)/float64(prompts), 'f', 1, 64)
 }
 
 func init() {
+	saveCmd.Flags().IntVar(&saveContext, "context", 200000, "your agent's context window in tokens, for the compaction estimate")
 	saveCmd.Flags().BoolVar(&saveJSON, "json", false, "print the report as JSON")
-	saveCmd.Flags().IntVar(&saveTop, "top", 5, "list the N skills with the largest listings (0 to hide)")
+	saveCmd.Flags().IntVar(&saveTop, "top", 5, "list the N skills with the largest listings (shown by default from 20 skills; 0 hides it)")
 	rootCmd.AddCommand(saveCmd)
 }

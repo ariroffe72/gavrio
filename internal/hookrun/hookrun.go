@@ -121,7 +121,7 @@ func SessionStart(ctx context.Context, in Input, lg *log.Logger) {
 	if err != nil {
 		lg.Printf("session-start: %v", err)
 	}
-	lg.Printf("session-start: session=%s cwd=%s indexed=%d rebuilt=%v", in.SessionID, in.CWD, res.Indexed, res.Rebuilt)
+	lg.Printf("session-start: session=%s source=%s cwd=%s indexed=%d rebuilt=%v", in.SessionID, in.Source, in.CWD, res.Indexed, res.Rebuilt)
 
 	// Record the skill metadata this session no longer loads. A resumed or
 	// compacted session reloads its context too, so each start counts.
@@ -131,7 +131,7 @@ func SessionStart(ctx context.Context, in Input, lg *log.Logger) {
 		return
 	}
 	record(lg, stats.Event{
-		Kind: stats.KindSession, Agent: "claude", Session: in.SessionID,
+		Kind: stats.KindSession, Agent: "claude", Session: in.SessionID, Source: in.Source,
 		Skills: inv.Unique(), ListingTokens: inv.ListingTokens,
 	})
 }
@@ -167,12 +167,12 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 	for i, h := range hits {
 		cands[i] = decide.Candidate{Name: h.Name, Description: h.Description}
 	}
-	choices, err := decide.Choose(ctx, cfg, in.Prompt, cands)
+	choices, used, err := decide.Choose(ctx, cfg, in.Prompt, cands)
 	if err != nil {
 		lg.Printf("prompt-submit: %v", err)
 		return
 	}
-	record(lg, stats.Event{Kind: stats.KindPrompt, Agent: "claude", Session: in.SessionID})
+	record(lg, stats.Event{Kind: stats.KindPrompt, Agent: "claude", Session: in.SessionID, DecisionTokens: used})
 	if len(choices) == 0 {
 		lg.Printf("prompt-submit: session=%s no skill (embed %v, total %v)", in.SessionID, embedDur, time.Since(start))
 		return

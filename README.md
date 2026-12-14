@@ -13,7 +13,7 @@ ever sees those.
 
 - **Less context spent on skill listings.** The agent no longer carries the
   metadata of every skill in every session and on every turn. Run
-  `gavrio save` to see how many tokens that keeps out on your machine.
+  `gavrio save` to see how much context that saves on your machine, and what it costs.
 - **Less repeated compaction.** A smaller fixed context leaves more room for
   the actual work before the agent has to compact.
 - **Hundreds of skills, no per-repo management.** All skills live in one
@@ -118,22 +118,28 @@ kept; running it again replaces gavrio's hooks instead of duplicating them.
 
 ## `gavrio save`
 
-Shows the tokens gavrio keeps out of your agent's context:
+Shows how much context gavrio saves your agent, and what it costs:
 
-- **Kept out per session:** the listing lines (`- name: description`) of every
-  unique skill in the store. The same skill moved in from several repos is
-  counted once.
-- **Since install:** the hooks log each session start and each injection to
-  `~/.gavrio/stats.jsonl`. The report totals the listing tokens kept out of
-  every session, subtracts what gavrio added back (its notice plus the listing
-  lines of injected skills), and shows the net. It also shows the listing
-  multiplied by prompts routed, since agents resend their context each turn
-  (before any prompt caching).
+- **Per session start:** the listing lines (`- name: description`) of every
+  unique skill in the store, which the agent no longer loads. The same skill
+  moved in from several repos is counted once.
+- **Since install:** the hooks log each session start, prompt and injection to
+  `~/.gavrio/stats.jsonl`. The report shows sessions (and starts, since a
+  resume or compaction starts again), prompts checked, how often skills were
+  added, context saved (not loaded minus what gavrio added back: its notice
+  plus the listing lines of added skills), the tokens sent to and from
+  the decision model, which runs outside your agent, and how often the agent
+  compacted. Compactions come with an estimate of how many fewer gavrio
+  causes: the context it frees on each start as a share of the context
+  window (200K by default; set yours with `--context`).
 
-`gavrio save --json` gives the same report as JSON; `--top N` sets how many of
-the largest skills to list. Counts are estimates from the `o200k_base`
-tokenizer, since Claude's tokenizer isn't public. Claude usually counts
-somewhat more tokens for the same text, so real savings tend to be higher.
+`gavrio save --json` gives the same report as JSON. The largest skill listings
+are shown from 20 skills on; `--top N` sets how many (0 hides them). Context
+counts use the `o200k_base` tokenizer, since Claude's isn't public; Claude
+usually counts somewhat more. Decision-model tokens are estimated from request
+and response size (about 4 bytes per token), so the prompt hook needn't load a
+tokenizer. Set `GAVRIO_NO_STATS=1` to run the hooks without recording stats,
+for example when testing.
 
 ## How search works
 
@@ -159,7 +165,7 @@ the prompt is not embedded at all.
   skills.idx       embeddings index
   manifest.json    where each stored skill was moved from
   sessions/        skills each live session copied into a repo
-  stats.jsonl      sessions and injections, for `gavrio save`
+  stats.jsonl      sessions, prompts and injections, for `gavrio save`
   logs/hooks.log   hook log (hooks never fail the agent; errors land here)
 ```
 

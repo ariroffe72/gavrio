@@ -34,7 +34,10 @@ func TestChooseSystemOne(t *testing.T) {
 	cfg := config.Default() // threshold 0.5, max 3
 	cfg.BaseURL = srv.URL + "/v1/"
 	cfg.APIKey = "k"
-	choices, err := Choose(context.Background(), cfg, "do the thing", cands)
+	choices, used, err := Choose(context.Background(), cfg, "do the thing", cands)
+	if used <= 0 {
+		t.Errorf("decision tokens = %d, want > 0", used)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
