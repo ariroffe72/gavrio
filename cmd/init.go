@@ -120,6 +120,7 @@ var initCmd = &cobra.Command{
 		}
 		fmt.Printf("Indexed %d skills in %s\n", res.Indexed, paths.Index())
 		fmt.Println("\nDone. Repo skills (.claude/skills) are collected the next time you start a session in that repo.")
+		fmt.Println("To undo all of this and put your skills back, run 'gavrio uninstall'.")
 		return nil
 	},
 }

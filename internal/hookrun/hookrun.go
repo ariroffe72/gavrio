@@ -11,6 +11,7 @@ package hookrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -303,6 +304,39 @@ func SessionEnd(in Input, lg *log.Logger) {
 		}
 	}
 	_ = os.Remove(statePath(in.SessionID))
+}
+
+// RemoveAllInjected deletes every copy that live or crashed sessions put in a
+// repo, then their session state. Only folders with gavrio's marker go.
+func RemoveAllInjected() (int, error) {
+	files, err := filepath.Glob(filepath.Join(paths.Sessions(), "*.json"))
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var errs []error
+	for _, f := range files {
+		var st state
+		if b, err := os.ReadFile(f); err == nil {
+			_ = json.Unmarshal(b, &st)
+		}
+		ok := true
+		for _, dir := range st.Injected {
+			gone, err := skills.RemoveInjected(dir)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", dir, err))
+				ok = false
+				continue
+			}
+			if gone {
+				removed++
+			}
+		}
+		if ok {
+			_ = os.Remove(f)
+		}
+	}
+	return removed, errors.Join(errs...)
 }
 
 // ---- per-session state ----

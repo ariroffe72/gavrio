@@ -130,6 +130,12 @@ func Get(name string) (Skill, error) {
 type ManifestEntry struct {
 	Origin  string    `json:"origin"`
 	MovedAt time.Time `json:"moved_at"`
+	// Link is the folder Origin pointed to when it was a symlink or junction.
+	// Restore recreates the link instead of leaving a copy at Origin.
+	Link string `json:"link,omitempty"`
+	// LinkChecked is set by versions that record Link; entries without it
+	// may have been links that were not recorded.
+	LinkChecked bool `json:"link_checked,omitempty"`
 }
 
 func loadManifest() map[string]ManifestEntry {
@@ -193,11 +199,12 @@ func MoveIntoStore(srcRoot string) ([]MoveResult, error) {
 			errs = append(errs, err)
 			continue
 		}
+		link := linkTarget(src)
 		if err := moveDir(src, dst); err != nil {
 			errs = append(errs, fmt.Errorf("move %s: %w", src, err))
 			continue
 		}
-		manifest[name] = ManifestEntry{Origin: src, MovedAt: time.Now().UTC()}
+		manifest[name] = ManifestEntry{Origin: src, MovedAt: time.Now().UTC(), Link: link, LinkChecked: true}
 		moved = append(moved, MoveResult{From: src, To: dst})
 	}
 	if len(moved) > 0 {
@@ -292,6 +299,27 @@ func moveDir(src, dst string) error {
 		return err
 	}
 	return os.RemoveAll(src)
+}
+
+// isLink reports whether p is itself a symlink or Windows junction.
+func isLink(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0
+}
+
+// linkTarget returns the absolute folder p points to, or "" if p is not a link.
+func linkTarget(p string) string {
+	if !isLink(p) {
+		return ""
+	}
+	t, err := os.Readlink(p)
+	if err != nil {
+		return ""
+	}
+	if !filepath.IsAbs(t) {
+		t = filepath.Join(filepath.Dir(p), t)
+	}
+	return filepath.Clean(t)
 }
 
 // copyDir copies a folder, following symlinks and Windows junctions (Go's

@@ -103,12 +103,31 @@ Then restart your coding agent. `init`:
 5. Moves your global skills (`~/.claude/skills/*`) into `~/.gavrio/skills/`
    and builds the index.
 
+## Uninstall
+
+```sh
+gavrio uninstall
+```
+
+Puts everything back: removes gavrio's hooks, deletes the skill copies it put
+in repos, and moves every skill in `~/.gavrio/skills` back to the folder it
+came from (skills with no recorded origin go to `~/.claude/skills`). A skill
+that was a symlink or junction comes back as a link when its stored copy is
+unchanged. Nothing is put back over a folder that already exists, or into a
+repo that's gone; those stay in the store and are listed. Run it again to pick
+up where a stopped run left off.
+
+`--dry-run` shows the plan and changes nothing, `--yes` skips the question,
+and `--purge` also deletes `~/.gavrio` once every skill is back. Restart open
+Claude Code sessions afterwards: they keep the hooks they started with.
+
 ## `gavrio hook claude`
 
 Asks before editing `~/.claude/settings.json`, backs it up, then adds three
 user-level hooks (so they apply to every project). Other settings and hooks are
 kept; running it again replaces gavrio's hooks instead of duplicating them.
-`gavrio hook claude --uninstall` removes them.
+`gavrio hook claude --uninstall` removes only the hooks and leaves your skills
+in the store; use `gavrio uninstall` to put the skills back too.
 
 | Event | What it does |
 | --- | --- |
