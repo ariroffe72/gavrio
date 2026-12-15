@@ -21,10 +21,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ariroffe72/gavrio/internal/claude"
 	"github.com/ariroffe72/gavrio/internal/config"
 	"github.com/ariroffe72/gavrio/internal/decide"
 	"github.com/ariroffe72/gavrio/internal/embed"
 	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/plugins"
 	"github.com/ariroffe72/gavrio/internal/savings"
 	"github.com/ariroffe72/gavrio/internal/skills"
 	"github.com/ariroffe72/gavrio/internal/stats"
@@ -131,10 +133,41 @@ func SessionStart(ctx context.Context, in Input, lg *log.Logger) {
 		lg.Printf("session-start: savings: %v", err)
 		return
 	}
+	listing, n := inv.ListingTokens, inv.Unique()
+	if claude.ListingLimited() {
+		pt, pn := pluginSaving(in.CWD)
+		listing, n = listing+pt, n+pn
+	}
 	record(lg, stats.Event{
 		Kind: stats.KindSession, Agent: "claude", Session: in.SessionID, Source: in.Source,
-		Skills: inv.Unique(), ListingTokens: inv.ListingTokens,
+		Skills: n, ListingTokens: listing,
 	})
+}
+
+// pluginSaving is what the listing limit keeps out of a session started in
+// cwd: for each skill of an enabled plugin, its full listing line minus the
+// name-only line Claude Code shows instead. Claude Code's built-in skills are
+// shortened too but aren't counted.
+func pluginSaving(cwd string) (tok, n int) {
+	ps, err := plugins.Installed()
+	if err != nil {
+		return 0, 0
+	}
+	on := plugins.Enabled(cwd)
+	for _, p := range ps {
+		if !on[p.ID] {
+			continue
+		}
+		for _, s := range plugins.Skills(p) {
+			full := tokens.Count(tokens.ListingLine(s.Name, s.Description))
+			short := tokens.Count(tokens.ListingLine(s.Name, "…"))
+			if full > short {
+				tok += full - short
+			}
+			n++
+		}
+	}
+	return tok, n
 }
 
 // PromptSubmit handles the UserPromptSubmit hook. It writes the hook's JSON
@@ -154,6 +187,9 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		lg.Printf("prompt-submit: index: %v", err)
 		return
 	}
+	// Plugin skills count only if their plugin is on for this session.
+	on := plugins.Enabled(in.CWD)
+	idx = idx.Filter(func(e embed.Entry) bool { return e.Plugin == "" || on[e.Plugin] })
 	if len(idx.Entries) == 0 {
 		return
 	}
@@ -165,8 +201,10 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 	embedDur := time.Since(start)
 
 	cands := make([]decide.Candidate, len(hits))
+	byName := map[string]embed.Entry{}
 	for i, h := range hits {
 		cands[i] = decide.Candidate{Name: h.Name, Description: h.Description}
+		byName[h.Name] = h.Entry
 	}
 	choices, used, err := decide.Choose(ctx, cfg, in.Prompt, cands)
 	if err != nil {
@@ -179,10 +217,23 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		return
 	}
 
+	limited := claude.ListingLimited()
 	st := loadState(in.SessionID)
 	var added []skills.Skill
 	listingBack := 0 // listing lines the agent gains for skills new to this session
 	for _, c := range choices {
+		if e := byName[c.Name]; e.Plugin != "" {
+			// Plugin skills are already in the agent's list by name: nothing
+			// to copy, just name them once per session.
+			if slices.Contains(st.Named, c.Name) {
+				lg.Printf("prompt-submit: session=%s %s already named (confidence %.2f)", in.SessionID, c.Name, c.Confidence)
+				continue
+			}
+			st.Named = append(st.Named, c.Name)
+			added = append(added, skills.Skill{Name: e.Name, Title: e.Title, Description: e.Description, Plugin: e.Plugin})
+			lg.Printf("prompt-submit: session=%s named plugin skill %s (confidence %.2f)", in.SessionID, c.Name, c.Confidence)
+			continue
+		}
 		s, err := skills.Get(c.Name)
 		if err != nil {
 			lg.Printf("prompt-submit: %s: %v", c.Name, err)
@@ -206,7 +257,11 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		if title == "" {
 			title = s.Name
 		}
-		listingBack += tokens.Count(tokens.ListingLine(title, s.Description))
+		if limited {
+			listingBack += tokens.Count(tokens.ListingLine(title, "…"))
+		} else {
+			listingBack += tokens.Count(tokens.ListingLine(title, s.Description))
+		}
 		s.Dir = dst
 		added = append(added, s)
 		lg.Printf("prompt-submit: session=%s injected %s (confidence %.2f)", in.SessionID, c.Name, c.Confidence)
@@ -219,21 +274,11 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		return
 	}
 
-	// Kept short on purpose: the description already reaches the agent through
-	// its skill listing once the skill is in .claude/skills.
-	var b strings.Builder
-	b.WriteString("gavrio added skills for this prompt (use if relevant):\n")
-	for _, s := range added {
-		title := s.Title
-		if title == "" {
-			title = s.Name
-		}
-		fmt.Fprintf(&b, "- %s: %s\n", title, skillPath(in.CWD, s.Dir))
-	}
+	b := notice(in.CWD, added, limited)
 	out := map[string]any{
 		"hookSpecificOutput": map[string]any{
 			"hookEventName":     "UserPromptSubmit",
-			"additionalContext": b.String(),
+			"additionalContext": b,
 		},
 	}
 	_ = json.NewEncoder(w).Encode(out)
@@ -246,7 +291,7 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 	}
 	record(lg, stats.Event{
 		Kind: stats.KindInject, Agent: "claude", Session: in.SessionID,
-		Injected: names, InjectedTokens: tokens.Count(b.String()) + listingBack,
+		Injected: names, InjectedTokens: tokens.Count(b) + listingBack,
 	})
 }
 
@@ -275,6 +320,47 @@ func nearest(ctx context.Context, idx *embed.Index, prompt string, k int) ([]emb
 		return nil, fmt.Errorf("search: %w", err)
 	}
 	return hits, nil
+}
+
+// notice is the context the agent gets about the skills gavrio picked.
+// Store skills point at their copy in the repo. Plugin skills are already in
+// the agent's skill list by name, so the notice says to load them with the
+// Skill tool. Descriptions are included wherever the agent's own list leaves
+// them out: always for plugin skills, and for store skills when the listing
+// limit is on.
+func notice(cwd string, picked []skills.Skill, limited bool) string {
+	var b strings.Builder
+	b.WriteString("gavrio picked skills for this prompt (use if relevant):\n")
+	for _, s := range picked {
+		title := s.Title
+		if title == "" {
+			title = s.Name
+		}
+		desc := ""
+		if s.Plugin != "" || limited {
+			desc = " - " + clip(s.Description, 300)
+		}
+		if s.Plugin != "" {
+			fmt.Fprintf(&b, "- %s: plugin skill, load it with the Skill tool%s\n", title, desc)
+		} else {
+			fmt.Fprintf(&b, "- %s: %s%s\n", title, skillPath(cwd, s.Dir), desc)
+		}
+	}
+	return b.String()
+}
+
+// clip shortens s to at most n runes, at a word boundary where it can.
+func clip(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	cut := string(r[:n])
+	if i := strings.LastIndex(cut, " "); i > len(cut)/2 {
+		cut = cut[:i]
+	}
+	return cut + "…"
 }
 
 // skillPath is the SKILL.md path relative to the session folder when
@@ -342,7 +428,8 @@ func RemoveAllInjected() (int, error) {
 // ---- per-session state ----
 
 type state struct {
-	Injected []string `json:"injected"`
+	Injected []string `json:"injected"`        // copies put in the repo
+	Named    []string `json:"named,omitempty"` // plugin skills already named
 }
 
 func statePath(sessionID string) string {

@@ -29,7 +29,7 @@ read them and carry on without invoking them.
 | No way to tell whether it's worth it | `gavrio save` shows context saved, decision-model tokens spent, and compactions |
 
 Install as many skills as you like, in any repo, and what each session
-carries stays the same.
+carries stays the same (see [Tradeoffs](#tradeoffs) for what it costs).
 
 ## Quickstart
 
@@ -59,18 +59,47 @@ prompts get none. Check what it's doing with `gavrio save`.
 
 | When you... | gavrio... |
 | --- | --- |
-| Run `gavrio init` | Saves your provider and key to `~/.gavrio/config.json`, downloads a ~30 MB embedding model, adds three hooks to `~/.claude/settings.json` (backed up first), and moves `~/.claude/skills/*` into `~/.gavrio/skills` |
-| Start a Claude Code session | Moves any new skills from `~/.claude/skills`, and from `.claude/skills` in the folder the session started in, into the store. Repos you never open a session in are left alone |
-| Send a prompt | Finds the 10 closest skills locally, sends your prompt with their names and descriptions to the decision model, copies the up to 3 it picks into `.claude/skills`, and tells the agent. Takes about 0.4 s; prompts starting with `/` are skipped |
+| Run `gavrio init` | Saves your provider and key to `~/.gavrio/config.json`, downloads a ~30 MB embedding model, edits `~/.claude/settings.json` (backed up first) to add three hooks and list skills by name only, and moves `~/.claude/skills/*` into `~/.gavrio/skills` |
+| Start a Claude Code session | Moves any new skills from `~/.claude/skills`, and from `.claude/skills` in the folder the session started in, into the store, and indexes your plugins' skills where they are. Repos you never open a session in are left alone |
+| Send a prompt | Finds the 10 closest skills locally, sends your prompt with their names and descriptions to the decision model, and tells the agent about the up to 3 it picks: your skills are copied into `.claude/skills`, plugin skills are named for the agent to load. Takes about 0.4 s; prompts starting with `/` are skipped |
 | End the session | Deletes the copies it made |
 | Run `gavrio save` | Changes nothing; reports context saved, decision-model tokens spent, and compactions |
-| Run `gavrio uninstall` | Removes the hooks, deletes any copies, and moves every skill back where it came from (`--dry-run` to preview) |
+| Run `gavrio uninstall` | Removes the hooks and the name-only setting, deletes any copies, and moves every skill back where it came from (`--dry-run` to preview) |
 
 - `~/.gavrio/manifest.json` records where each skill came from. If a repo
   commits its skills to git, git will show them as deleted once moved.
+- **Plugin skills stay in their plugin**, since a plugin's commands, MCP
+  servers and hooks need it intact. gavrio sets `skillListingMaxDescChars`
+  to `1`, so Claude Code lists every skill as just its name, and gives the
+  agent the full description only for the skills a prompt needs. If you
+  already set that key, gavrio leaves it alone.
 - Hooks never block your agent. Any error goes to `~/.gavrio/logs/hooks.log`
   and the prompt carries on without skills.
 - Every command, flag and example: [docs/cli](docs/cli/gavrio.md).
+
+## Tradeoffs
+
+- **Tokens for tokens.** Each prompt spends tokens on the decision model
+  (about 2,300 on the author's setup) to save the skill listing on every
+  turn of your agent. The decision model is far cheaper per token, but
+  whether you come out ahead depends on how many skills you have, your
+  agent's pricing and prompt caching. `gavrio save` shows both sides for
+  your machine. On a flat-rate plan the saving is context room, not money.
+- **Skills you didn't write.** Skill packs often bring dozens of skills you
+  never chose individually. Moved into the store, they cost a session
+  nothing until a prompt needs one, so you needn't prune them. Plugin
+  skills still cost their names in every session, a few tokens each.
+- **Every listed skill loses its description.** The name-only setting also
+  applies to Claude Code's built-in skills, which gavrio doesn't index, so
+  the agent sees those by name alone.
+- **A little time, and one more service.** Each prompt waits on a local
+  search plus one API call, about 0.4 s typically and at most 20 s before
+  gavrio gives up. If the decision model's provider (OpenRouter by default)
+  is down or your key fails, prompts still go through, just without skills.
+- **No slash commands for moved skills.** A skill in the store isn't in
+  `.claude/skills`, so you can't call it as `/skill-name`, and prompts that
+  start with `/` skip gavrio. A router for calling stored skills directly
+  is planned.
 
 ## Configuration
 

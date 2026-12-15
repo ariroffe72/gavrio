@@ -36,6 +36,10 @@ type Skill struct {
 	Title       string // `name` from SKILL.md frontmatter
 	Description string
 	Dir         string
+	// Plugin is the Claude Code plugin the skill ships with ("" for store
+	// skills). Plugin skills stay in the plugin; Name is how the agent calls
+	// them, e.g. "vercel:ai-gateway".
+	Plugin string
 }
 
 // EmbedText is what gets embedded for search.
@@ -47,30 +51,44 @@ func (s Skill) EmbedText() string {
 	return t + ": " + s.Description
 }
 
-// ParseSkillFile reads the YAML frontmatter of a SKILL.md.
-func ParseSkillFile(path string) (title, description string, err error) {
+// Frontmatter is the part of a SKILL.md's YAML frontmatter gavrio reads.
+type Frontmatter struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	// NoModel is set for skills only the user can invoke; Claude Code keeps
+	// them out of the agent's skill listing.
+	NoModel bool `yaml:"disable-model-invocation"`
+}
+
+// ParseFrontmatter reads the YAML frontmatter of a SKILL.md. A file without
+// frontmatter gives an empty Frontmatter and no error.
+func ParseFrontmatter(path string) (Frontmatter, error) {
+	var fm Frontmatter
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", "", err
+		return fm, err
 	}
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 	if !bytes.HasPrefix(b, []byte("---\n")) {
-		return "", "", nil
+		return fm, nil
 	}
 	rest := b[4:]
 	end := bytes.Index(rest, []byte("\n---"))
 	if end < 0 {
-		return "", "", nil
-	}
-	var fm struct {
-		Name        string `yaml:"name"`
-		Description string `yaml:"description"`
+		return fm, nil
 	}
 	if err := yaml.Unmarshal(rest[:end], &fm); err != nil {
-		return "", "", fmt.Errorf("%s: %w", path, err)
+		return Frontmatter{}, fmt.Errorf("%s: %w", path, err)
 	}
-	return strings.TrimSpace(fm.Name), strings.TrimSpace(fm.Description), nil
+	fm.Name, fm.Description = strings.TrimSpace(fm.Name), strings.TrimSpace(fm.Description)
+	return fm, nil
+}
+
+// ParseSkillFile reads the name and description from a SKILL.md.
+func ParseSkillFile(path string) (title, description string, err error) {
+	fm, err := ParseFrontmatter(path)
+	return fm.Name, fm.Description, err
 }
 
 func isSkillDir(dir string) bool {

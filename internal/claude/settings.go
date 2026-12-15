@@ -25,8 +25,8 @@ var hookEvents = []struct {
 	{"SessionEnd", "session-end", 30},
 }
 
-// runMarker identifies gavrio's own hook commands so reinstalling replaces
-// them instead of adding duplicates.
+// runMarker identifies hooks written by gavrio versions that used a single
+// shell command string, so reinstalling replaces them.
 const runMarker = " run claude "
 
 // Detected reports whether Claude Code's user settings exist on this machine.
@@ -35,14 +35,56 @@ func Detected() bool {
 	return err == nil
 }
 
-// HookCommand is the shell command Claude Code runs for one event.
-func HookCommand(binary, arg string) string {
-	return fmt.Sprintf("\"%s\"%s%s", filepath.ToSlash(binary), runMarker, arg)
+// hookEntry is the hook Claude Code runs for one event. It uses exec form
+// (command plus args): Claude Code starts the binary directly, with no shell,
+// so the hook works whether Claude Code would have picked Git Bash or
+// PowerShell, and with spaces in the path.
+func hookEntry(binary, arg string, timeout int) map[string]any {
+	return map[string]any{
+		"type":    "command",
+		"command": filepath.ToSlash(binary),
+		"args":    []any{"run", "claude", arg},
+		"timeout": timeout,
+	}
+}
+
+// isGavrioHook reports whether a hook entry was written by gavrio, in the
+// current exec form or the older single-string form.
+func isGavrioHook(hm map[string]any) bool {
+	cmd, _ := hm["command"].(string)
+	if !strings.Contains(strings.ToLower(cmd), "gavrio") {
+		return false
+	}
+	if strings.Contains(cmd, runMarker) {
+		return true
+	}
+	args, _ := hm["args"].([]any)
+	return len(args) >= 2 && args[0] == "run" && args[1] == "claude"
+}
+
+// ListingLimitKey caps each skill description in Claude Code's skill
+// listing. gavrio sets it to ListingLimit so plugin skills, which it cannot
+// move, are listed by name only; it picks them by their full description.
+const (
+	ListingLimitKey = "skillListingMaxDescChars"
+	ListingLimit    = 1
+)
+
+// listingLimitNote records that gavrio, not the user, set the limit, so
+// uninstalling removes only a limit gavrio added.
+func listingLimitNote() string { return filepath.Join(paths.Root(), "listing-limit-set") }
+
+// ListingLimited reports whether Claude Code lists skills without
+// descriptions because gavrio set the limit.
+func ListingLimited() bool {
+	_, err := os.Stat(listingLimitNote())
+	return err == nil
 }
 
 // Install merges gavrio's hooks into ~/.claude/settings.json, keeping every
-// other setting and hook as is. The previous file is saved next to it first.
-// It returns the backup path ("" if there was no file).
+// other setting and hook as is, and adds the skill listing limit unless the
+// user already set one. The previous file is saved next to it first. It
+// returns the backup path ("" if there was no file).
 func Install(binary string) (string, error) {
 	path := paths.ClaudeSettings()
 	raw, err := os.ReadFile(path)
@@ -50,6 +92,10 @@ func Install(binary string) (string, error) {
 		return "", err
 	}
 	updated, err := MergeHooks(raw, binary)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	updated, added, err := setListingLimit(updated, true)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", path, err)
 	}
@@ -63,7 +109,16 @@ func Install(binary string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
-	return backup, skills.WriteFileAtomic(path, updated)
+	if err := skills.WriteFileAtomic(path, updated); err != nil {
+		return "", err
+	}
+	if added {
+		note := []byte("gavrio added " + ListingLimitKey + " to " + path + "\n")
+		if err := skills.WriteFileAtomic(listingLimitNote(), note); err != nil {
+			return backup, err
+		}
+	}
+	return backup, nil
 }
 
 type kv struct {
@@ -109,10 +164,8 @@ func rewriteHooks(raw []byte, binary string, install bool) ([]byte, error) {
 			list, _ := gm["hooks"].([]any)
 			var keptHooks []any
 			for _, h := range list {
-				if hm, ok := h.(map[string]any); ok {
-					if cmd, _ := hm["command"].(string); strings.Contains(cmd, runMarker) && strings.Contains(strings.ToLower(cmd), "gavrio") {
-						continue
-					}
+				if hm, ok := h.(map[string]any); ok && isGavrioHook(hm) {
+					continue
 				}
 				keptHooks = append(keptHooks, h)
 			}
@@ -137,11 +190,7 @@ func rewriteHooks(raw []byte, binary string, install bool) ([]byte, error) {
 			break
 		}
 		hooks[h.Event] = append(hooks[h.Event], map[string]any{
-			"hooks": []any{map[string]any{
-				"type":    "command",
-				"command": HookCommand(binary, h.Arg),
-				"timeout": h.Timeout,
-			}},
+			"hooks": []any{hookEntry(binary, h.Arg, h.Timeout)},
 		})
 	}
 
@@ -154,7 +203,37 @@ func rewriteHooks(raw []byte, binary string, install bool) ([]byte, error) {
 	} else {
 		fields = append(fields, kv{"hooks", hooksJSON})
 	}
+	return encodeObject(fields)
+}
 
+// setListingLimit adds the listing limit when add is true and the key is
+// absent, or removes it when add is false and it still has gavrio's value. A
+// limit the user set or changed is left alone. It reports whether it changed
+// the key.
+func setListingLimit(raw []byte, add bool) ([]byte, bool, error) {
+	fields, err := decodeObject(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
+	if err != nil {
+		return nil, false, err
+	}
+	pos := -1
+	for i, f := range fields {
+		if f.Key == ListingLimitKey {
+			pos = i
+		}
+	}
+	switch {
+	case add && pos < 0:
+		fields = append(fields, kv{ListingLimitKey, json.RawMessage(fmt.Sprint(ListingLimit))})
+	case !add && pos >= 0 && strings.TrimSpace(string(fields[pos].Value)) == fmt.Sprint(ListingLimit):
+		fields = append(fields[:pos], fields[pos+1:]...)
+	default:
+		return raw, false, nil
+	}
+	out, err := encodeObject(fields)
+	return out, true, err
+}
+
+func encodeObject(fields []kv) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	for i, f := range fields {
@@ -175,7 +254,8 @@ func rewriteHooks(raw []byte, binary string, install bool) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Uninstall removes gavrio's hooks from settings.json.
+// Uninstall removes gavrio's hooks from settings.json, and the listing
+// limit if gavrio added it and it still has gavrio's value.
 func Uninstall() error {
 	path := paths.ClaudeSettings()
 	raw, err := os.ReadFile(path)
@@ -186,7 +266,18 @@ func Uninstall() error {
 	if err != nil {
 		return err
 	}
-	return skills.WriteFileAtomic(path, cleaned)
+	if ListingLimited() {
+		if cleaned, _, err = setListingLimit(cleaned, false); err != nil {
+			return err
+		}
+	}
+	if err := skills.WriteFileAtomic(path, cleaned); err != nil {
+		return err
+	}
+	if err := os.Remove(listingLimitNote()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func decodeObject(raw []byte) ([]kv, error) {

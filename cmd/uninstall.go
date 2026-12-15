@@ -27,7 +27,8 @@ var uninstallCmd = &cobra.Command{
 	Short: "Remove gavrio's hooks and move every skill back where it came from",
 	Long: `Undo gavrio. In order:
 
-  1. remove gavrio's hooks from ~/.claude/settings.json
+  1. remove gavrio's hooks from ~/.claude/settings.json, and the name-only
+     skill listing (skillListingMaxDescChars) if gavrio added it
   2. delete the skill copies gavrio put in repos (only folders it marked)
   3. move each skill in ~/.gavrio/skills back to the folder it came from;
      skills gavrio has no record of go to ~/.claude/skills

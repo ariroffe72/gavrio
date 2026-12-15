@@ -26,11 +26,12 @@ import (
 	"time"
 
 	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/plugins"
 	"github.com/ariroffe72/gavrio/internal/skills"
 )
 
-// indexVersion 2: model2vec vectors (version 1 held MiniLM ONNX vectors).
-const indexVersion = 2
+// indexVersion 3: entries carry Plugin (2: model2vec vectors; 1: MiniLM ONNX).
+const indexVersion = 3
 
 // maxTokens caps the pieces embedded per text, as model2vec does.
 const maxTokens = 512
@@ -244,6 +245,7 @@ type Entry struct {
 	Name        string
 	Title       string
 	Description string
+	Plugin      string // plugin ID for plugin skills, "" for store skills
 	Vector      []float32
 }
 
@@ -262,7 +264,7 @@ func ContentHash(model string, ss []skills.Skill) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "v%d\x00%s\n", indexVersion, model)
 	for _, s := range ss {
-		fmt.Fprintf(h, "%s\x00%s\x00%s\n", s.Name, s.Title, s.Description)
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", s.Name, s.Title, s.Description, s.Plugin)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -304,14 +306,19 @@ func save(idx *Index) error {
 	return os.Rename(tmp, paths.Index())
 }
 
-// Rebuild re-embeds the store if its content hash changed, downloading the
-// model first if needed. It reports whether the index was rewritten and how
-// many skills it holds.
+// Rebuild re-embeds the store's skills and every installed plugin's skills
+// if their content hash changed, downloading the model first if needed. It
+// reports whether the index was rewritten and how many skills it holds.
 func Rebuild(ctx context.Context, model string) (bool, int, error) {
 	ss, err := skills.List()
 	if err != nil {
 		return false, 0, err
 	}
+	ps, err := plugins.AllSkills()
+	if err != nil {
+		return false, 0, fmt.Errorf("plugins: %w", err)
+	}
+	ss = append(ss, ps...)
 	hash := ContentHash(model, ss)
 	if old, err := Load(); err == nil && old.ContentHash == hash {
 		return false, len(old.Entries), nil
@@ -335,7 +342,7 @@ func Rebuild(ctx context.Context, model string) (bool, int, error) {
 			return false, 0, err
 		}
 		for i, s := range ss {
-			idx.Entries = append(idx.Entries, Entry{Name: s.Name, Title: s.Title, Description: s.Description, Vector: vecs[i]})
+			idx.Entries = append(idx.Entries, Entry{Name: s.Name, Title: s.Title, Description: s.Description, Plugin: s.Plugin, Vector: vecs[i]})
 		}
 		idx.Dim = len(vecs[0])
 	}
@@ -370,4 +377,17 @@ func (idx *Index) Search(q []float32, k int) ([]Hit, error) {
 		hits = hits[:k]
 	}
 	return hits, nil
+}
+
+// Filter returns a copy of the index holding only the entries keep accepts.
+// Vectors are shared, not copied.
+func (idx *Index) Filter(keep func(Entry) bool) *Index {
+	out := *idx
+	out.Entries = nil
+	for _, e := range idx.Entries {
+		if keep(e) {
+			out.Entries = append(out.Entries, e)
+		}
+	}
+	return &out
 }
