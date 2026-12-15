@@ -37,13 +37,24 @@ installed skill at the start of each session so it can pick skills itself.
 gavrio keeps those skills in ~/.gavrio/skills instead, asks a decision model
 which ones each prompt needs, and adds back only those. This reports:
 
-  per session start  the skill list the agent no longer loads
-  since install      sessions and prompts checked, how often skills were
-                     added, context saved (not loaded minus added back), and
-                     the tokens spent on the decision model
+- Per session start: the skill list the agent no longer loads.
+- Since install: sessions and prompts checked, how often skills were added,
+  context saved (not loaded minus added back), the tokens spent on the
+  decision model, and how often the agent compacted, with an estimate of
+  how many fewer compactions gavrio causes.
 
 Context figures use the o200k_base tokenizer; Claude's usually counts somewhat
-more. Decision-model figures are estimated from request and response size.`,
+more. Decision-model figures are estimated from request and response size.
+The compaction estimate is the context freed per session start as a share of
+the context window; set yours with --context.`,
+	Example: `  # Show the report
+  gavrio save
+
+  # Machine-readable report
+  gavrio save --json
+
+  # Estimate compactions for a 1M-token context window
+  gavrio save --context 1000000`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		inv, err := savings.Compute()

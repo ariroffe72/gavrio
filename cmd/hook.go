@@ -26,10 +26,25 @@ var hookCmd = &cobra.Command{
 	Long: `Install gavrio's hooks into a coding agent's user-level settings so they
 apply to every project on this machine.
 
-For Claude Code this edits ~/.claude/settings.json (after asking) and adds:
-  SessionStart      move global and repo skills into ~/.gavrio/skills and re-index
-  UserPromptSubmit  pick the best skills for the prompt and copy them into the repo
-  SessionEnd        remove the skills gavrio copied into the repo`,
+For Claude Code this edits ~/.claude/settings.json (after asking, and after
+saving a backup next to it) and adds:
+
+- SessionStart: move global and repo skills into ~/.gavrio/skills and re-index
+- UserPromptSubmit: pick the best skills for the prompt and copy them into the repo
+- SessionEnd: remove the skills gavrio copied into the repo
+
+Running it again replaces gavrio's hooks instead of adding them twice, and
+updates the copy of gavrio the hooks run (~/.gavrio/bin). --uninstall removes
+only the hooks and leaves your skills in ~/.gavrio/skills; to put the skills
+back too, use 'gavrio uninstall'.`,
+	Example: `  # Install or update the Claude Code hooks, asking first
+  gavrio hook claude
+
+  # Same, without the question (for scripts)
+  gavrio hook claude --yes
+
+  # Remove only the hooks
+  gavrio hook claude --uninstall`,
 	Args:      cobra.ExactArgs(1),
 	ValidArgs: []string{"claude"},
 	RunE: func(cmd *cobra.Command, args []string) error {

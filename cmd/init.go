@@ -38,7 +38,19 @@ var initCmd = &cobra.Command{
   2. Install the gavrio runtime the hooks call (~/.gavrio/bin).
   3. Download the local embedding model (model2vec static embeddings, ~30 MB).
   4. Detect your coding agents and run 'gavrio hook <agent>' for each.
-  5. Move your global skills into ~/.gavrio/skills and build the search index.`,
+  5. Move your global skills into ~/.gavrio/skills and build the search index.
+
+Restart your coding agent afterwards. init asks for each choice a flag
+doesn't give; with --yes it asks nothing and uses defaults. GAVRIO_API_KEY, if
+set, overrides the stored key. Undo it all with 'gavrio uninstall'.`,
+	Example: `  # Set up interactively
+  gavrio init
+
+  # Set up without questions (for scripts)
+  gavrio init --provider openrouter --model jev-latest --api-key "$KEY" --yes
+
+  # Use your own System One endpoint
+  gavrio init --provider custom --base-url https://example.com/v1 --api-key "$KEY"`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()

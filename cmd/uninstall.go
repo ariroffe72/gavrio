@@ -37,7 +37,16 @@ repo that no longer exists: it stays in ~/.gavrio/skills and is listed.
 Running uninstall again picks up where a stopped run left off.
 
 ~/.gavrio is kept (config, stats, logs) unless you pass --purge, which deletes
-it once every skill is back.`,
+it once every skill is back. Restart open Claude Code sessions afterwards:
+they keep the hooks they started with.`,
+	Example: `  # See what would happen, without changing anything
+  gavrio uninstall --dry-run
+
+  # Put everything back, asking first
+  gavrio uninstall
+
+  # Put everything back and delete ~/.gavrio, without asking
+  gavrio uninstall --yes --purge`,
 	Args: cobra.NoArgs,
 	RunE: runUninstall,
 }

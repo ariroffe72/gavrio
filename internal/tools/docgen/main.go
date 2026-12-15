@@ -1,3 +1,8 @@
+// Command docgen writes gavrio's CLI reference, one Markdown file per command,
+// for people and for LLMs. Regenerate with `go generate ./...` from the repo
+// root, which runs:
+//
+//	go run ./internal/tools/docgen -out ./docs/cli -frontmatter
 package main
 
 import (
@@ -8,41 +13,74 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/cobra/doc"
-	"example.com/myapp/cmd" // update to your module path
+
+	"github.com/ariroffe72/gavrio/cmd"
 )
 
 func main() {
 	out := flag.String("out", "./docs/cli", "output directory")
 	format := flag.String("format", "markdown", "markdown|man|rest")
-	front := flag.Bool("frontmatter", false, "prepend simple YAML front matter to markdown")
+	front := flag.Bool("frontmatter", false, "prepend YAML front matter (title, slug, description) to markdown")
 	flag.Parse()
-
-	if err := os.MkdirAll(*out, 0o755); err != nil { log.Fatal(err) }
 
 	root := cmd.Root()
 	root.DisableAutoGenTag = true // stable, reproducible files (no timestamp footer)
 
+	// Start from an empty folder so docs for removed commands don't linger.
+	if err := os.RemoveAll(*out); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		log.Fatal(err)
+	}
+
 	switch *format {
 	case "markdown":
-		if *front {
-			prep := func(filename string) string {
-				base := filepath.Base(filename)
-				name := strings.TrimSuffix(base, filepath.Ext(base))
-				title := strings.ReplaceAll(name, "_", " ")
-				return fmt.Sprintf("---\ntitle: %q\nslug: %q\ndescription: \"CLI reference for %s\"\n---\n\n", title, name, title)
+		if !*front {
+			if err := doc.GenMarkdownTree(root, *out); err != nil {
+				log.Fatal(err)
 			}
-			link := func(name string) string { return strings.ToLower(name) }
-			if err := doc.GenMarkdownTreeCustom(root, *out, prep, link); err != nil { log.Fatal(err) }
-		} else {
-			if err := doc.GenMarkdownTree(root, *out); err != nil { log.Fatal(err) }
+			break
+		}
+		shorts := map[string]string{} // file name (no extension) -> Short
+		walk(root, func(c *cobra.Command) {
+			shorts[strings.ReplaceAll(c.CommandPath(), " ", "_")] = c.Short
+		})
+		prep := func(filename string) string {
+			name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
+			title := strings.ReplaceAll(name, "_", " ")
+			desc := shorts[name]
+			if desc == "" {
+				desc = "CLI reference for " + title
+			}
+			return fmt.Sprintf("---\ntitle: %q\nslug: %q\ndescription: %q\n---\n\n", title, name, desc)
+		}
+		link := func(name string) string { return strings.ToLower(name) }
+		if err := doc.GenMarkdownTreeCustom(root, *out, prep, link); err != nil {
+			log.Fatal(err)
 		}
 	case "man":
 		hdr := &doc.GenManHeader{Title: strings.ToUpper(root.Name()), Section: "1"}
-		if err := doc.GenManTree(root, hdr, *out); err != nil { log.Fatal(err) }
+		if err := doc.GenManTree(root, hdr, *out); err != nil {
+			log.Fatal(err)
+		}
 	case "rest":
-		if err := doc.GenReSTTree(root, *out); err != nil { log.Fatal(err) }
+		if err := doc.GenReSTTree(root, *out); err != nil {
+			log.Fatal(err)
+		}
 	default:
 		log.Fatalf("unknown format: %s", *format)
+	}
+}
+
+// walk visits c and every command under it that gets a docs page.
+func walk(c *cobra.Command, fn func(*cobra.Command)) {
+	fn(c)
+	for _, sub := range c.Commands() {
+		if sub.IsAvailableCommand() && !sub.IsAdditionalHelpTopicCommand() {
+			walk(sub, fn)
+		}
 	}
 }
