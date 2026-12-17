@@ -18,14 +18,14 @@ skills. SkillsBench's discussion, "Harnesses mediate Skills use" (Section 6),
 reports that some harnesses reliably retrieve and use skills while others
 read them and carry on without invoking them.
 
-`gavrio` moves the choice out of the agent, and fixed what came up along the way:
+`gavrio` moves the choice out of the agent and into a decision model that
+runs as a Claude Code hook.
 
 | Problem | Solution |
 | --- | --- |
-| Every session loads a line for every installed skill, needed or not | Skills live in a folder not discoverable by the agent; each prompt gets only the relevant few that fit the prompts task |
-| The agent picks from a long menu | A local search narrows to 10 candidates and a decision model keeps at most 3 |
+| Every session loads a line for every installed skill, needed or not | Skills live in `~/.gavrio/skills`, out of the agent's sight; each prompt gets only the few that fit its task, copied into the repo's `.claude/skills` when needed |
+| The agent picks from a long menu | A local search narrows to 10 candidates and a decision model keeps at most 3 of those |
 | Each harness selects and uses skills differently, so the same prompt can get different skills in different agents | Selection happens outside the harness, so every agent gavrio hooks into gets the same skills for the same prompt (Claude Code today; more agents to come) |
-| Skills scattered across repos, duplicated and curated by hand | One store for all of them; same-named skills from different repos are kept apart |
 | No way to tell whether it's worth it | `gavrio save` shows context saved, decision-model tokens spent, and compactions |
 
 Install as many skills as you like, in any repo, and what each session
@@ -80,7 +80,7 @@ prompts get none. Check what it's doing with `gavrio save`.
 ## Tradeoffs
 
 - **Tokens for tokens.** Each prompt spends tokens on the decision model
-  (about 2,300 on the author's setup) to save the skill listing on every
+  to save the skill listing on every
   turn of your agent. The decision model is far cheaper per token, but
   whether you come out ahead depends on how many skills you have, your
   agent's pricing and prompt caching. `gavrio save` shows both sides for
