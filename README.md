@@ -155,6 +155,7 @@ checksums, for gavrio and for the copies your agents' hooks run.
 (From v0.4.1 or earlier, re-run the install script once, then run `gavrio upgrade`.)
 `gavrio uninstall` removes the hooks
 and puts every skill back where it came from (`--dry-run` to preview).
+Every command and flag: [CLI reference](https://ariroffe72.github.io/gavrio/cli/).
 
 Also available: `go install github.com/ariroffe72/gavrio@latest` (Go 1.27+),
 or a binary from [Releases](https://github.com/ariroffe72/gavrio/releases/latest).
@@ -192,5 +193,3 @@ or a binary from [Releases](https://github.com/ariroffe72/gavrio/releases/latest
 | `candidates` | `10` | Most skills sent to the decision model |
 | `min_score` | `0.25` | Embedding similarity a skill needs to be sent; `-1` sends all |
 | `max_skills` | `3` | Most skills added per prompt |
-
-Every command and flag: [docs/cli](docs/cli/gavrio.md).
