@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/ariroffe72/gavrio/internal/config"
@@ -50,8 +51,17 @@ func TestChooseSystemOne(t *testing.T) {
 			t.Fatalf("got %+v, want order %v", choices, want)
 		}
 	}
-	if got.Model != cfg.Model || got.State != "do the thing" || len(got.Questions) != 5 || got.Questions["skill_0"].Type != "noul" {
+	if got.Model != cfg.Model || !strings.HasSuffix(got.State, "\n\ndo the thing") || len(got.Questions) != 5 || got.Questions["skill_0"].Type != "noul" {
 		t.Fatalf("bad request body: %+v", got)
+	}
+}
+
+func TestRequestClipsLongDescriptions(t *testing.T) {
+	long := strings.Repeat("word ", 200)
+	req := buildRequest("m", "p", []Candidate{{Name: "x", Description: long}})
+	in := req.Questions["skill_0"].Instructions
+	if len(in) > descLimit+100 || !strings.HasSuffix(in, "…") {
+		t.Fatalf("description not clipped: %d bytes", len(in))
 	}
 }
 

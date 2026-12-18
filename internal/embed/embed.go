@@ -355,6 +355,8 @@ func Rebuild(ctx context.Context, model string) (bool, int, error) {
 type Hit struct {
 	Entry
 	Score float32
+	// Scored is false for hits returned without a search (Score unset).
+	Scored bool
 }
 
 // Search returns the k entries with the highest dot product against q
@@ -372,7 +374,7 @@ func (idx *Index) Search(q []float32, k int) ([]Hit, error) {
 		for j, x := range e.Vector {
 			dot += x * q[j]
 		}
-		hits[i] = Hit{Entry: e, Score: dot}
+		hits[i] = Hit{Entry: e, Score: dot, Scored: true}
 	}
 	sort.Slice(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	if k < len(hits) {

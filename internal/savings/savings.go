@@ -9,10 +9,11 @@ package savings
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
-	"github.com/ariroffe72/gavrio/internal/paths"
+	"github.com/ariroffe72/gavrio/internal/agents"
 	"github.com/ariroffe72/gavrio/internal/skills"
 	"github.com/ariroffe72/gavrio/internal/tokens"
 )
@@ -42,7 +43,12 @@ func Compute() (Inventory, error) {
 		return Inventory{}, err
 	}
 	manifest := skills.Manifest()
-	globalRoot := strings.ToLower(filepath.Clean(paths.ClaudeGlobalSkills()))
+	var globalRoots []string
+	for _, ag := range agents.All() {
+		for _, d := range ag.GlobalSkills() {
+			globalRoots = append(globalRoots, strings.ToLower(filepath.Clean(d))+string(filepath.Separator))
+		}
+	}
 
 	inv := Inventory{Folders: len(ss)}
 	byKey := map[string]int{}
@@ -61,7 +67,8 @@ func Compute() (Inventory, error) {
 		}
 		origin := "unknown"
 		if m, ok := manifest[s.Name]; ok {
-			if strings.HasPrefix(strings.ToLower(filepath.Clean(m.Origin)), globalRoot) {
+			o := strings.ToLower(filepath.Clean(m.Origin))
+			if slices.ContainsFunc(globalRoots, func(r string) bool { return strings.HasPrefix(o, r) }) {
 				origin = "global"
 			} else {
 				origin = "repo"

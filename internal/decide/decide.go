@@ -61,7 +61,37 @@ type response struct {
 // Skill names are not used as keys because they may contain any character.
 func questionKey(i int) string { return fmt.Sprintf("skill_%d", i) }
 
+// descLimit caps each candidate's description in the request. Skill
+// descriptions put their "when to use" first; the rest rarely changes the
+// answer and is sent on every prompt.
+const descLimit = 250
+
+// shared is the criteria every question uses.
+var shared = map[string]string{
+	"true":  "Directly relevant to the request.",
+	"false": "Unrelated, loosely related, or not needed.",
+}
+
 func buildRequest(model, prompt string, cands []Candidate) request {
+	qs := make(map[string]noulQuestion, len(cands))
+	for i, c := range cands {
+		qs[questionKey(i)] = noulQuestion{
+			Type: "noul",
+			Instructions: fmt.Sprintf("Would loading the skill %q help the agent with this request? %s",
+				c.Name, clip(oneLine(c.Description), descLimit)),
+			Criteria: shared,
+		}
+	}
+	return request{Model: model, State: "A user's request to an AI coding agent:\n\n" + prompt, Questions: qs}
+}
+
+// Request is the request Choose sends, for tools that compare formats.
+func Request(model, prompt string, cands []Candidate) any {
+	return buildRequest(model, prompt, cands)
+}
+
+// LegacyRequest is the request format of gavrio v0.4.0 and earlier.
+func LegacyRequest(model, prompt string, cands []Candidate) any {
 	qs := make(map[string]noulQuestion, len(cands))
 	for i, c := range cands {
 		qs[questionKey(i)] = noulQuestion{
@@ -141,6 +171,18 @@ func pick(out response, cands []Candidate, cfg config.Config) []Choice {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// clip shortens s to at most n bytes at a word boundary.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	if i := strings.LastIndexByte(s, ' '); i > n/2 {
+		s = s[:i]
+	}
+	return s + "…"
+}
 
 func truncate(s string, n int) string {
 	if len(s) <= n {

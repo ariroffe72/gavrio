@@ -35,6 +35,7 @@ type Config struct {
 	Threshold      float64 `json:"threshold"`       // minimum decision-model confidence (0-1)
 	Candidates     int     `json:"candidates"`      // nearest neighbours sent to the decision model
 	MaxSkills      int     `json:"max_skills"`      // skills copied into the repo per prompt
+	MinScore       float64 `json:"min_score"`       // embedding similarity a candidate needs (0-1); -1 sends all
 	EmbeddingModel string  `json:"embedding_model"` // Hugging Face repo of the model2vec embedding model
 }
 
@@ -46,6 +47,7 @@ func Default() Config {
 		Threshold:      0.5,
 		Candidates:     10,
 		MaxSkills:      3,
+		MinScore:       0.25,
 		EmbeddingModel: DefaultEmbeddingModel,
 	}
 }
@@ -72,6 +74,9 @@ func Load() (Config, error) {
 	}
 	if c.Candidates <= 0 {
 		c.Candidates = d.Candidates
+	}
+	if c.MinScore == 0 {
+		c.MinScore = d.MinScore
 	}
 	if c.MaxSkills <= 0 {
 		c.MaxSkills = d.MaxSkills

@@ -181,7 +181,8 @@ or a binary from [Releases](https://github.com/ariroffe72/gavrio/releases/latest
 | --- | --- | --- |
 | `provider`, `model`, `api_key` | OpenRouter, `jev-latest` | The decision model |
 | `threshold` | `0.5` | Minimum confidence to add a skill |
-| `candidates` | `10` | Skills sent to the decision model |
+| `candidates` | `10` | Most skills sent to the decision model |
+| `min_score` | `0.25` | Embedding similarity a skill needs to be sent; `-1` sends all |
 | `max_skills` | `3` | Most skills added per prompt |
 
 Every command and flag: [docs/cli](docs/cli/gavrio.md).

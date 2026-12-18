@@ -4,8 +4,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ariroffe72/gavrio/internal/embed"
 	"github.com/ariroffe72/gavrio/internal/skills"
 )
+
+func TestAboveFloor(t *testing.T) {
+	hits := []embed.Hit{
+		{Entry: embed.Entry{Name: "a"}, Score: 0.6, Scored: true},
+		{Entry: embed.Entry{Name: "b"}, Score: 0.1, Scored: true},
+		{Entry: embed.Entry{Name: "c"}},
+	}
+	got := aboveFloor(hits, 0.25)
+	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
+		t.Fatalf("got %+v", got)
+	}
+	if len(aboveFloor(hits, -1)) != 3 {
+		t.Fatal("negative floor should keep all")
+	}
+}
 
 func TestNotice(t *testing.T) {
 	picked := []skills.Skill{

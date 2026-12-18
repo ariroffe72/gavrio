@@ -282,6 +282,11 @@ func PromptSubmit(ctx context.Context, ag agents.Agent, in Input, w io.Writer, l
 		return
 	}
 	embedDur := time.Since(start)
+	hits = aboveFloor(hits, cfg.MinScore)
+	if len(hits) == 0 {
+		lg.Printf("prompt-submit: session=%s no candidate above %.2f (embed %v)", in.SessionID, cfg.MinScore, embedDur)
+		return
+	}
 
 	// A store skill and a kept repo skill can share a name; the repo's own
 	// wins, since a copy can't be put over it anyway.
@@ -418,6 +423,23 @@ func nearest(ctx context.Context, idx *embed.Index, prompt string, k int) ([]emb
 		return nil, fmt.Errorf("search: %w", err)
 	}
 	return hits, nil
+}
+
+// aboveFloor drops candidates whose embedding similarity is below floor:
+// the decision model almost never picks them, and each one costs tokens.
+// Hits from a store small enough to skip the search have no score and are
+// all kept.
+func aboveFloor(hits []embed.Hit, floor float64) []embed.Hit {
+	if floor <= 0 {
+		return hits
+	}
+	keep := hits[:0:0]
+	for _, h := range hits {
+		if !h.Scored || float64(h.Score) >= floor {
+			keep = append(keep, h)
+		}
+	}
+	return keep
 }
 
 // notice is the context the agent gets about the skills gavrio picked.
