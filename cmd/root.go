@@ -28,8 +28,8 @@ var rootCmd = &cobra.Command{
 	Long: `gavrio keeps all your agent skills in one place (~/.gavrio/skills) and,
 on every prompt, picks the few that fit and puts them in front of your agent.
 
-Run 'gavrio init' to set it up, 'gavrio save' to see what it saves, and
-'gavrio uninstall' to put everything back.
+Run 'gavrio init' to set it up, 'gavrio save' to see what it saves,
+'gavrio upgrade' to update it, and 'gavrio uninstall' to put everything back.
 
 Environment:
 

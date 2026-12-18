@@ -150,6 +150,9 @@ gavrio init    # pick a provider, paste your key
 one later with `gavrio hook claude`, `gavrio hook codex` or
 `gavrio hook antigravity`. Restart your agent (in Codex, trust the hooks
 with `/hooks`) and work as usual.
+`gavrio upgrade` installs the latest release, checked against its
+checksums, for gavrio and for the copies your agents' hooks run.
+(From v0.4.1 or earlier, re-run the install script once, then run `gavrio upgrade`.)
 `gavrio uninstall` removes the hooks
 and puts every skill back where it came from (`--dry-run` to preview).
 

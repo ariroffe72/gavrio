@@ -13,8 +13,8 @@ Load the right skills into your coding agent, per prompt
 gavrio keeps all your agent skills in one place (~/.gavrio/skills) and,
 on every prompt, picks the few that fit and puts them in front of your agent.
 
-Run 'gavrio init' to set it up, 'gavrio save' to see what it saves, and
-'gavrio uninstall' to put everything back.
+Run 'gavrio init' to set it up, 'gavrio save' to see what it saves,
+'gavrio upgrade' to update it, and 'gavrio uninstall' to put everything back.
 
 Environment:
 
@@ -47,4 +47,5 @@ Environment:
 * [gavrio init](gavrio_init.md)	 - Set up gavrio: decision model, embedding model, agent hooks, skill store
 * [gavrio save](gavrio_save.md)	 - Show how much context gavrio saves your agent, and what it costs
 * [gavrio uninstall](gavrio_uninstall.md)	 - Remove gavrio's hooks and move every skill back where it came from
+* [gavrio upgrade](gavrio_upgrade.md)	 - Update gavrio and the copies your agents' hooks run
 

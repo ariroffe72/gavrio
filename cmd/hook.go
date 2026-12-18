@@ -199,8 +199,11 @@ func hookAntigravity(cmd *cobra.Command) error {
 
 // pluginVersion is gavrio's version without the leading v, as plugin
 // manifests expect.
-func pluginVersion() string {
-	v := strings.TrimPrefix(Version(), "v")
+func pluginVersion() string { return pluginVersionOf(Version()) }
+
+// pluginVersionOf is pluginVersion for a given gavrio version.
+func pluginVersionOf(version string) string {
+	v := strings.TrimPrefix(version, "v")
 	if v == "" || v == "dev" || v == "(devel)" {
 		return "0.0.0"
 	}
