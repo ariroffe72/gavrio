@@ -1,12 +1,12 @@
 ---
 title: "gavrio hook"
 slug: "gavrio_hook"
-description: "Install gavrio's hooks into a coding agent (supported: claude, codex)"
+description: "Install gavrio's hooks into a coding agent (supported: claude, codex, antigravity)"
 ---
 
 ## gavrio hook
 
-Install gavrio's hooks into a coding agent (supported: claude, codex)
+Install gavrio's hooks into a coding agent (supported: claude, codex, antigravity)
 
 ### Synopsis
 
@@ -35,6 +35,17 @@ skills are copied into the repo's .agents/skills. Codex runs new or changed
 hooks only after you trust them in /hooks. Codex plugin skills aren't picked
 yet; Codex still lists them itself.
 
+For Antigravity CLI this installs a plugin, ~/.gemini/config/plugins/gavrio,
+because UserPromptSubmit exists only for Antigravity plugins. The plugin
+carries its own copy of gavrio (plugin hooks run only programs inside the
+plugin), which every 'gavrio hook' updates. Its hooks are SessionStart,
+UserPromptSubmit and Stop: Antigravity has no session-end event, so picked
+skills are removed at the end of each turn and copied back if a later prompt
+picks them again. Sessions move skills from ~/.agents/skills,
+~/.gemini/config/skills, ~/.gemini/antigravity-cli/skills, ~/.gemini/skills
+and each repo's .agents/skills into the store. Antigravity plugin skills
+aren't picked yet.
+
 All agents share one store, so a skill installed for one agent can be picked
 for the other. A skill linked from ~/.claude/skills into ~/.agents/skills is
 stored once, and 'gavrio uninstall' puts back both the folder and the link.
@@ -59,6 +70,9 @@ gavrio hook <agent> [flags]
 
   # Install the Codex hooks, then trust them in Codex with /hooks
   gavrio hook codex
+
+  # Install the Antigravity CLI plugin
+  gavrio hook antigravity
 
   # Remove only the hooks
   gavrio hook claude --uninstall

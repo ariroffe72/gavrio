@@ -69,7 +69,7 @@ func RestoreTracked(root string) ([]MoveResult, error) {
 		}
 		it := RestoreItem{
 			Name: name, Store: filepath.Join(paths.Skills(), name), Origin: m.Origin,
-			Link: m.Link, Aliases: m.Aliases, Known: true, Unchecked: !m.LinkChecked,
+			Link: m.Link, Aliases: m.Aliases, Copies: m.Copies, Known: true, Unchecked: !m.LinkChecked,
 		}
 		if _, err := os.Stat(it.Store); err != nil {
 			continue

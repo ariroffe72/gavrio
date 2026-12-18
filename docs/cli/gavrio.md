@@ -43,7 +43,7 @@ Environment:
 
 ### SEE ALSO
 
-* [gavrio hook](gavrio_hook.md)	 - Install gavrio's hooks into a coding agent (supported: claude, codex)
+* [gavrio hook](gavrio_hook.md)	 - Install gavrio's hooks into a coding agent (supported: claude, codex, antigravity)
 * [gavrio init](gavrio_init.md)	 - Set up gavrio: decision model, embedding model, agent hooks, skill store
 * [gavrio save](gavrio_save.md)	 - Show how much context gavrio saves your agent, and what it costs
 * [gavrio uninstall](gavrio_uninstall.md)	 - Remove gavrio's hooks and move every skill back where it came from

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ariroffe72/gavrio/internal/agents"
+	"github.com/ariroffe72/gavrio/internal/antigravity"
 	"github.com/ariroffe72/gavrio/internal/claude"
 	"github.com/ariroffe72/gavrio/internal/codex"
 	"github.com/ariroffe72/gavrio/internal/hookrun"
@@ -30,8 +31,9 @@ var uninstallCmd = &cobra.Command{
 	Long: `Undo gavrio. In order:
 
   1. remove gavrio's hooks from ~/.claude/settings.json, and the name-only
-     skill listing (skillListingMaxDescChars) if gavrio added it, and from
-     ~/.codex/hooks.json
+     skill listing (skillListingMaxDescChars) if gavrio added it, from
+     ~/.codex/hooks.json, and gavrio's Antigravity plugin
+     (~/.gemini/config/plugins/gavrio)
   2. delete the skill copies gavrio put in repos (only folders it marked)
   3. move each skill in ~/.gavrio/skills back to the folder it came from;
      skills gavrio has no record of go to ~/.claude/skills
@@ -89,6 +91,13 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("remove hooks from %s: %w", paths.CodexHooks(), err)
 		}
 		fmt.Printf("Removed gavrio's hooks from %s\n", paths.CodexHooks())
+	}
+	agyHooked := antigravity.Installed()
+	if agyHooked {
+		if err := antigravity.Uninstall(); err != nil {
+			return fmt.Errorf("remove plugin %s: %w", paths.AntigravityPlugin(), err)
+		}
+		fmt.Printf("Removed gavrio's Antigravity plugin (%s)\n", paths.AntigravityPlugin())
 	}
 
 	removed, injErr := hookrun.RemoveAllInjected()
@@ -149,6 +158,9 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	}
 	if codexHooked {
 		fmt.Println("Restart open Codex sessions too.")
+	}
+	if agyHooked {
+		fmt.Println("Restart open Antigravity CLI sessions too.")
 	}
 	if len(failed) > 0 || injErr != nil {
 		return errors.New("uninstall finished with errors; run it again after fixing them")

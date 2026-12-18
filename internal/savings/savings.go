@@ -51,9 +51,12 @@ func Compute() (Inventory, error) {
 		if name == "" {
 			name = s.Name
 		}
+		// Identical copies gavrio stored once still count as folders.
+		extra := len(manifest[s.Name].Copies)
+		inv.Folders += extra
 		key := strings.ToLower(name) + "\x00" + strings.Join(strings.Fields(s.Description), " ")
 		if i, ok := byKey[key]; ok {
-			inv.Items[i].Copies++
+			inv.Items[i].Copies += 1 + extra
 			continue
 		}
 		origin := "unknown"
@@ -66,7 +69,7 @@ func Compute() (Inventory, error) {
 		}
 		n := tokens.Count(tokens.ListingLine(name, s.Description))
 		byKey[key] = len(inv.Items)
-		inv.Items = append(inv.Items, Item{Name: name, Store: s.Name, Origin: origin, Tokens: n, Copies: 1})
+		inv.Items = append(inv.Items, Item{Name: name, Store: s.Name, Origin: origin, Tokens: n, Copies: 1 + extra})
 		inv.ListingTokens += n
 		switch origin {
 		case "global":

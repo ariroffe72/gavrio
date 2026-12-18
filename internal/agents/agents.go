@@ -6,6 +6,7 @@
 package agents
 
 import (
+	"github.com/ariroffe72/gavrio/internal/antigravity"
 	"github.com/ariroffe72/gavrio/internal/claude"
 	"github.com/ariroffe72/gavrio/internal/codex"
 	"github.com/ariroffe72/gavrio/internal/paths"
@@ -30,6 +31,22 @@ type Agent struct {
 	Described func() bool
 	// Plugins reports whether gavrio indexes this agent's plugin skills.
 	Plugins bool
+	// Output wraps the text a prompt hook adds to the model's context in the
+	// JSON the agent expects. nil means Claude Code's hookSpecificOutput.
+	Output func(text string) any
+}
+
+// ContextOutput is the prompt hook's JSON output for a.
+func (a Agent) ContextOutput(text string) any {
+	if a.Output != nil {
+		return a.Output(text)
+	}
+	return map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "UserPromptSubmit",
+			"additionalContext": text,
+		},
+	}
 }
 
 var Claude = Agent{
@@ -54,8 +71,26 @@ var Codex = Agent{
 	Described:    func() bool { return false },
 }
 
+// Antigravity is Google's Antigravity CLI. gavrio runs as an Antigravity
+// plugin, whose UserPromptSubmit hook answers {"additional_context": ...}.
+// The CLI reads user skills from ~/.agents/skills and several ~/.gemini
+// folders, and repo skills from .agents/skills (as Codex does). Skills
+// added mid-session aren't listed until /skills reload, so gavrio's notice
+// carries descriptions. Antigravity plugin skills are not indexed yet.
+var Antigravity = Agent{
+	Name: "antigravity", Title: "Antigravity CLI",
+	GlobalSkills: func() []string {
+		return append([]string{paths.AgentsGlobalSkills()}, paths.AntigravityGlobalSkills()...)
+	},
+	RepoSkills: paths.AgentsRepoSkills,
+	Hooked:     antigravity.Installed,
+	Detected:   antigravity.Detected,
+	Described:  func() bool { return false },
+	Output:     antigravity.ContextOutput,
+}
+
 // All lists every supported agent.
-func All() []Agent { return []Agent{Claude, Codex} }
+func All() []Agent { return []Agent{Claude, Codex, Antigravity} }
 
 // Get returns the agent with this name.
 func Get(name string) (Agent, bool) {

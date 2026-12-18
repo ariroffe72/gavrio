@@ -27,7 +27,7 @@ const childEnv = "GAVRIO_HOOK_CHILD"
 // copy of itself, forwards the child's output when it succeeds, and logs and
 // swallows any crash.
 var runCmd = &cobra.Command{
-	Use:       "run <agent> <session-start|prompt-submit|session-end>",
+	Use:       "run <agent> <session-start|prompt-submit|session-end|turn-end>",
 	Short:     "Hook entry point (called by the agent, not by you)",
 	Hidden:    true,
 	Args:      cobra.ExactArgs(2),
@@ -93,6 +93,8 @@ func runHook(args []string, lg *log.Logger) {
 		hookrun.PromptSubmit(ctx, ag, in, os.Stdout, lg)
 	case "session-end":
 		hookrun.SessionEnd(in, lg)
+	case "turn-end":
+		hookrun.TurnEnd(in, lg)
 	default:
 		lg.Printf("run: unknown event %q", args[1])
 	}

@@ -1,9 +1,11 @@
 // Package hookrun implements what the agents' hooks call (Claude Code and
-// Codex use the same three events):
+// Codex use the same three events; Antigravity uses Stop as turn-end in place
+// of SessionEnd):
 //
 //	SessionStart     move global + repo skills into ~/.gavrio/skills, refresh the index
 //	UserPromptSubmit nearest skills by embedding -> decision model -> copy top picks into the repo
 //	SessionEnd       remove the skills this session copied into the repo
+//	Stop (turn-end)  remove them, keeping the record so a re-pick isn't announced again
 //
 // Hooks must never break the user's session, so every handler logs its
 // errors to ~/.gavrio/logs/hooks.log and exits 0.
@@ -155,6 +157,11 @@ func Sync(ctx context.Context, cfg config.Config, repoDir string) (SyncResult, e
 	res.Moved = append(res.Moved, merged...)
 	if err != nil {
 		errs = append(errs, "merge duplicates: "+err.Error())
+	}
+	same, err := skills.MergeIdenticalCopies()
+	res.Moved = append(res.Moved, same...)
+	if err != nil {
+		errs = append(errs, "merge identical copies: "+err.Error())
 	}
 	if _, err := embed.RemoveLegacy(); err != nil {
 		errs = append(errs, "remove old embedding model: "+err.Error())
@@ -372,13 +379,7 @@ func PromptSubmit(ctx context.Context, ag agents.Agent, in Input, w io.Writer, l
 	}
 
 	b := notice(in.CWD, added, limited)
-	out := map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":     "UserPromptSubmit",
-			"additionalContext": b,
-		},
-	}
-	_ = json.NewEncoder(w).Encode(out)
+	_ = json.NewEncoder(w).Encode(ag.ContextOutput(b))
 
 	// What this put back into the session: the notice above plus the
 	// listing lines of newly added skills.
@@ -487,6 +488,22 @@ func SessionEnd(in Input, lg *log.Logger) {
 		}
 	}
 	_ = os.Remove(statePath(in.SessionID))
+}
+
+// TurnEnd handles the end of a turn for agents with no session-end event
+// (Antigravity's Stop). It removes the copies this session made but keeps
+// the session's record of them: a later prompt that picks the same skill
+// copies it back without announcing it again, since the agent was told
+// about it earlier in the conversation.
+func TurnEnd(in Input, lg *log.Logger) {
+	st := loadState(in.SessionID)
+	for _, dir := range st.Injected {
+		if err := skills.Release(dir, in.SessionID); err != nil {
+			lg.Printf("turn-end: %s: %v", dir, err)
+		} else {
+			lg.Printf("turn-end: session=%s released %s", in.SessionID, dir)
+		}
+	}
 }
 
 // RemoveAllInjected deletes every copy that live or crashed sessions put in a

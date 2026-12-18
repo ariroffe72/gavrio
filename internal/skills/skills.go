@@ -162,6 +162,10 @@ type ManifestEntry struct {
 	// ~/.claude/skills entry linking into ~/.agents/skills. The skill is
 	// stored once; restore recreates each alias as a link to Origin.
 	Aliases []string `json:"aliases,omitempty"`
+	// Copies are other paths that held an identical copy of the skill (the
+	// same skill pack installed for two agents). The skill is stored once;
+	// restore puts a copy back at each.
+	Copies []string `json:"copies,omitempty"`
 }
 
 func loadManifest() map[string]ManifestEntry {
@@ -252,6 +256,20 @@ func MoveIntoStore(srcRoot string) ([]MoveResult, error) {
 			}
 		}
 		name := e.Name()
+		// The same skill, byte for byte, already stored from elsewhere (one
+		// skill pack installed for two agents): keep one, remember this place.
+		if prev, known := manifest[name]; known && !samePath(prev.Origin, src) && !isLink(src) {
+			if same, err := sameTree(filepath.Join(paths.Skills(), name), src); err == nil && same {
+				if err := os.RemoveAll(src); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				prev.Copies = appendPath(prev.Copies, src)
+				manifest[name] = prev
+				moved = append(moved, MoveResult{From: src, To: filepath.Join(paths.Skills(), name)})
+				continue
+			}
+		}
 		if prev, known := manifest[name]; known && !samePath(prev.Origin, src) {
 			name = name + "-" + shortHash(src)
 		} else if !known {
@@ -347,6 +365,49 @@ func MergeLinkedDuplicates() ([]MoveResult, error) {
 		manifest[n] = real
 		delete(manifest, dup)
 		merged = append(merged, MoveResult{From: dupDir, To: store})
+	}
+	if len(merged) > 0 {
+		if err := saveManifest(manifest); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return merged, errors.Join(errs...)
+}
+
+// MergeIdenticalCopies folds store entries that an older gavrio kept twice
+// under a suffixed name (name-1a2b3c) although they match the unsuffixed
+// skill byte for byte. The suffixed one's origin becomes a copy of the other.
+func MergeIdenticalCopies() ([]MoveResult, error) {
+	manifest := loadManifest()
+	var merged []MoveResult
+	var errs []error
+	for n, dup := range manifest {
+		base := filepath.Base(dup.Origin)
+		if n == base || n != base+"-"+shortHash(dup.Origin) || dup.Link != "" {
+			continue
+		}
+		keep, ok := manifest[base]
+		if !ok {
+			continue
+		}
+		dupDir, keepDir := filepath.Join(paths.Skills(), n), filepath.Join(paths.Skills(), base)
+		if isLink(dupDir) || isLink(keepDir) {
+			continue
+		}
+		if same, err := sameTree(keepDir, dupDir); err != nil || !same {
+			continue
+		}
+		if err := os.RemoveAll(dupDir); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		keep.Copies = appendPath(keep.Copies, dup.Origin)
+		for _, p := range append(dup.Copies, dup.Aliases...) {
+			keep.Copies = appendPath(keep.Copies, p)
+		}
+		manifest[base] = keep
+		delete(manifest, n)
+		merged = append(merged, MoveResult{From: dupDir, To: keepDir})
 	}
 	if len(merged) > 0 {
 		if err := saveManifest(manifest); err != nil {
@@ -567,6 +628,37 @@ func CopyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// ReplaceExecutable copies the program at src to dst, replacing any old
+// copy. Windows can't overwrite a running .exe but can rename it aside, so a
+// copy in use moves to dst+".old" first.
+func ReplaceExecutable(src, dst string) error {
+	if r, err := filepath.EvalSymlinks(src); err == nil {
+		src = r
+	}
+	if samePath(src, dst) {
+		return nil
+	}
+	tmp := dst + ".new"
+	if err := CopyFile(src, tmp); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		old := dst + ".old"
+		_ = os.Remove(old)
+		if rerr := os.Rename(dst, old); rerr != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WriteFileAtomic writes via a temp file and rename.

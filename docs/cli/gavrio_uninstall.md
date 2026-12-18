@@ -13,8 +13,9 @@ Remove gavrio's hooks and move every skill back where it came from
 Undo gavrio. In order:
 
   1. remove gavrio's hooks from ~/.claude/settings.json, and the name-only
-     skill listing (skillListingMaxDescChars) if gavrio added it, and from
-     ~/.codex/hooks.json
+     skill listing (skillListingMaxDescChars) if gavrio added it, from
+     ~/.codex/hooks.json, and gavrio's Antigravity plugin
+     (~/.gemini/config/plugins/gavrio)
   2. delete the skill copies gavrio put in repos (only folders it marked)
   3. move each skill in ~/.gavrio/skills back to the folder it came from;
      skills gavrio has no record of go to ~/.claude/skills

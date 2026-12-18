@@ -9,10 +9,11 @@ install thousands of skills and each session carries the same small context.
 It helps most with plugins that ship dozens of skills: gavrio picks the ones
 a prompt needs.
 
-**Supported today: Claude Code and Codex.** gavrio works with any harness
-that runs hooks on session start, prompt submit and session end; more are
-coming. Every agent shares one skill store, so a skill installed for one
-can be picked in the other.
+**Supported today: Claude Code, Codex and Antigravity CLI.** gavrio works
+with any harness that runs hooks on session start and prompt submit; more
+are coming. Every agent shares one skill store, so a skill installed for one
+can be picked in the others, and a skill pack installed for two agents is
+stored once.
 
 Why two or three, picked outside the agent:
 
@@ -83,6 +84,28 @@ without skills; hooks never block the agent.
 - Prompts that start with `/` or `$` skip gavrio. Codex plugin skills aren't
   picked yet; Codex keeps listing them itself.
 
+### Antigravity CLI
+
+- **A plugin, not hooks.json:** Antigravity's prompt-submit event exists only
+  for plugins, so gavrio installs one at `~/.gemini/config/plugins/gavrio`
+  with `SessionStart`, `UserPromptSubmit` and `Stop` hooks. The plugin carries
+  its own copy of gavrio (plugin hooks run only programs inside the plugin),
+  and every `gavrio hook` refreshes it.
+- **Skill folders:** skills are moved from `~/.agents/skills`,
+  `~/.gemini/config/skills`, `~/.gemini/antigravity-cli/skills`,
+  `~/.gemini/skills` and the session repo's `.agents/skills`, and picked ones
+  are copied into the repo's `.agents/skills`, with their descriptions passed
+  to the agent.
+- **No session end:** Antigravity has none, so gavrio removes its copies at
+  the end of each turn and copies a skill back, silently, if a later prompt
+  in the conversation picks it again.
+- **Why it matters here:** Antigravity fits skills, subagents, workflows and
+  MCP tools into one 20,000-token budget and cuts skills to their names when
+  it fills. A short listing keeps every skill whole.
+- Antigravity runs a session's first prompt hook before its `SessionStart`,
+  so skills installed since the last session are picked from the second
+  prompt on. Antigravity plugin skills aren't picked yet.
+
 ### Shared repos
 
 gavrio never changes what git sees, so teammates who don't use it are
@@ -101,7 +124,7 @@ unaffected:
 
 ## Install
 
-You need a supported agent (Claude Code or Codex) and an API key for a System
+You need a supported agent (Claude Code, Codex or Antigravity CLI) and an API key for a System
 One provider, [OpenRouter](https://openrouter.ai) (default) or Typesafe,
 with access to `jev-latest`.
 
@@ -120,8 +143,9 @@ gavrio init    # pick a provider, paste your key
 ```
 
 `gavrio init` finds the agents you have and installs hooks for each; add
-one later with `gavrio hook claude` or `gavrio hook codex`. Restart your
-agent (in Codex, trust the hooks with `/hooks`) and work as usual.
+one later with `gavrio hook claude`, `gavrio hook codex` or
+`gavrio hook antigravity`. Restart your agent (in Codex, trust the hooks
+with `/hooks`) and work as usual.
 `gavrio uninstall` removes the hooks
 and puts every skill back where it came from (`--dry-run` to preview).
 
@@ -144,7 +168,7 @@ or a binary from [Releases](https://github.com/ariroffe72/gavrio/releases/latest
   skills.
 - **No explicit calls for stored skills.** A skill in the store isn't in the
   agent's skill folder, so you can't call it as `/skill-name` in Claude Code
-  or `$skill-name` in Codex.
+  or Antigravity, or `$skill-name` in Codex.
 - **Codex's first start after new skills arrive.** Codex reads its skill
   folders while gavrio moves them, so it may warn once that a few skills
   failed to load. Later starts find them in the store.

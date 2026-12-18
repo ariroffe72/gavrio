@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ariroffe72/gavrio/internal/antigravity"
 	"github.com/ariroffe72/gavrio/internal/claude"
 	"github.com/ariroffe72/gavrio/internal/codex"
 	"github.com/ariroffe72/gavrio/internal/config"
@@ -27,8 +28,9 @@ var (
 
 // agentDetectors reports which coding agents are installed.
 var agentDetectors = map[string]func() bool{
-	"claude": claude.Detected,
-	"codex":  codex.Detected,
+	"claude":      claude.Detected,
+	"codex":       codex.Detected,
+	"antigravity": antigravity.Detected,
 }
 
 var initCmd = &cobra.Command{
@@ -100,8 +102,8 @@ set, overrides the stored key. Undo it all with 'gavrio uninstall'.`,
 		}
 		sort.Strings(found)
 		if len(found) == 0 {
-			fmt.Printf("No supported coding agent found (looked for %s and %s).\n", paths.ClaudeSettings(), paths.CodexHome())
-			fmt.Println("Install one, then run 'gavrio hook claude' or 'gavrio hook codex'.")
+			fmt.Printf("No supported coding agent found (looked for %s, %s and %s).\n", paths.ClaudeSettings(), paths.CodexHome(), paths.AntigravityCLIDir())
+			fmt.Println("Install one, then run 'gavrio hook claude', 'gavrio hook codex' or 'gavrio hook antigravity'.")
 			return nil
 		}
 		fmt.Printf("Found coding agents: %s\n", strings.Join(found, ", "))

@@ -30,8 +30,10 @@ type RestoreItem struct {
 	Link   string // for RestoreRelink: the folder the origin pointed to
 	// Aliases are links to Origin that are recreated after it is restored.
 	Aliases []string
-	Action  string // one of the Restore* outcomes
-	Known   bool   // the manifest recorded its origin
+	// Copies get a copy of Origin after it is restored.
+	Copies []string
+	Action string // one of the Restore* outcomes
+	Known  bool   // the manifest recorded its origin
 	// Unchecked: moved by a gavrio that did not record links, so the origin
 	// may have been a link whose target still holds the original.
 	Unchecked bool
@@ -65,6 +67,7 @@ func PlanRestore() ([]RestoreItem, error) {
 		if m, ok := manifest[e.Name()]; ok && m.Origin != "" {
 			it.Origin, it.Link, it.Known, it.Unchecked = m.Origin, m.Link, true, !m.LinkChecked
 			it.Aliases = m.Aliases
+			it.Copies = m.Copies
 		} else {
 			it.Origin = filepath.Join(paths.ClaudeGlobalSkills(), e.Name())
 		}
@@ -136,6 +139,9 @@ func restoreOne(it RestoreItem) error {
 	if err := restoreAliases(it.Origin, it.Aliases); err != nil {
 		return err
 	}
+	if err := restoreCopies(it.Origin, it.Copies); err != nil {
+		return err
+	}
 	m := loadManifest()
 	delete(m, it.Name)
 	return saveManifest(m)
@@ -161,6 +167,25 @@ func restoreAliases(origin string, aliases []string) error {
 			if err := copyDir(origin, a); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", a, err))
 			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// restoreCopies puts a copy of origin back at each place that held an
+// identical copy. A place that's taken, or whose parent folder is gone, is
+// skipped.
+func restoreCopies(origin string, copies []string) error {
+	var errs []error
+	for _, c := range copies {
+		if _, err := os.Lstat(c); err == nil {
+			continue
+		}
+		if info, err := os.Stat(filepath.Dir(filepath.Dir(c))); err != nil || !info.IsDir() {
+			continue
+		}
+		if err := copyDir(origin, c); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", c, err))
 		}
 	}
 	return errors.Join(errs...)

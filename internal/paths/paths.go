@@ -73,5 +73,28 @@ func AgentsGlobalSkills() string { return filepath.Join(Home(), ".agents", "skil
 // versions. Its .system folder holds Codex's bundled skills and is not a skill.
 func CodexLegacySkills() string { return filepath.Join(CodexHome(), "skills") }
 
+// GeminiHome is ~/.gemini, shared by Google's Antigravity CLI and Gemini CLI.
+func GeminiHome() string { return filepath.Join(Home(), ".gemini") }
+
+// AntigravityCLIDir is ~/.gemini/antigravity-cli, the Antigravity CLI's own
+// state folder; it exists once the CLI has run.
+func AntigravityCLIDir() string { return filepath.Join(GeminiHome(), "antigravity-cli") }
+
+// AntigravityPlugin is the folder of the Antigravity plugin gavrio installs
+// to get its hooks (~/.gemini/config/plugins/gavrio).
+func AntigravityPlugin() string {
+	return filepath.Join(GeminiHome(), "config", "plugins", "gavrio")
+}
+
+// AntigravityGlobalSkills are the user skill folders the Antigravity CLI
+// reads besides ~/.agents/skills.
+func AntigravityGlobalSkills() []string {
+	return []string{
+		filepath.Join(GeminiHome(), "config", "skills"),
+		filepath.Join(AntigravityCLIDir(), "skills"),
+		filepath.Join(GeminiHome(), "skills"),
+	}
+}
+
 // AgentsRepoSkills is <dir>/.agents/skills, where Codex reads repo skills.
 func AgentsRepoSkills(dir string) string { return filepath.Join(dir, ".agents", "skills") }

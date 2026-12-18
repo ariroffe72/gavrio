@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ariroffe72/gavrio/internal/agents"
+	"github.com/ariroffe72/gavrio/internal/antigravity"
 	"github.com/ariroffe72/gavrio/internal/claude"
 	"github.com/ariroffe72/gavrio/internal/codex"
 	"github.com/ariroffe72/gavrio/internal/paths"
@@ -19,13 +20,14 @@ var (
 
 // supportedAgents maps an agent name to its installer.
 var supportedAgents = map[string]func(cmd *cobra.Command) error{
-	"claude": hookClaude,
-	"codex":  hookCodex,
+	"claude":      hookClaude,
+	"codex":       hookCodex,
+	"antigravity": hookAntigravity,
 }
 
 var hookCmd = &cobra.Command{
 	Use:   "hook <agent>",
-	Short: "Install gavrio's hooks into a coding agent (supported: claude, codex)",
+	Short: "Install gavrio's hooks into a coding agent (supported: claude, codex, antigravity)",
 	Long: `Install gavrio's hooks into a coding agent's user-level settings so they
 apply to every project on this machine.
 
@@ -51,6 +53,17 @@ skills are copied into the repo's .agents/skills. Codex runs new or changed
 hooks only after you trust them in /hooks. Codex plugin skills aren't picked
 yet; Codex still lists them itself.
 
+For Antigravity CLI this installs a plugin, ~/.gemini/config/plugins/gavrio,
+because UserPromptSubmit exists only for Antigravity plugins. The plugin
+carries its own copy of gavrio (plugin hooks run only programs inside the
+plugin), which every 'gavrio hook' updates. Its hooks are SessionStart,
+UserPromptSubmit and Stop: Antigravity has no session-end event, so picked
+skills are removed at the end of each turn and copied back if a later prompt
+picks them again. Sessions move skills from ~/.agents/skills,
+~/.gemini/config/skills, ~/.gemini/antigravity-cli/skills, ~/.gemini/skills
+and each repo's .agents/skills into the store. Antigravity plugin skills
+aren't picked yet.
+
 All agents share one store, so a skill installed for one agent can be picked
 for the other. A skill linked from ~/.claude/skills into ~/.agents/skills is
 stored once, and 'gavrio uninstall' puts back both the folder and the link.
@@ -67,6 +80,9 @@ back too, use 'gavrio uninstall'.`,
 
   # Install the Codex hooks, then trust them in Codex with /hooks
   gavrio hook codex
+
+  # Install the Antigravity CLI plugin
+  gavrio hook antigravity
 
   # Remove only the hooks
   gavrio hook claude --uninstall`,
@@ -148,6 +164,47 @@ func hookCodex(cmd *cobra.Command) error {
 	fmt.Println("Codex runs new hooks only once you trust them: open Codex, run /hooks and")
 	fmt.Println("trust gavrio's three hooks. Until then Codex skips them and nothing changes.")
 	return nil
+}
+
+func hookAntigravity(cmd *cobra.Command) error {
+	dir := paths.AntigravityPlugin()
+	if hookUninstall {
+		if err := antigravity.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Printf("Removed gavrio's Antigravity plugin (%s)\n", dir)
+		return nil
+	}
+
+	fmt.Printf("gavrio will install an Antigravity plugin in %s\n", dir)
+	fmt.Println("with SessionStart, UserPromptSubmit and Stop hooks. From then on, sessions move skills")
+	fmt.Printf("from %s, %s\n", paths.AgentsGlobalSkills(), strings.Join(paths.AntigravityGlobalSkills(), ", "))
+	fmt.Println("and each repo's .agents/skills into the store.")
+	if !hookYes && !confirm("Install the plugin?") {
+		fmt.Println("Skipped: Antigravity plugin not installed.")
+		return errSkipped
+	}
+
+	bin, err := installRuntime()
+	if err != nil {
+		return fmt.Errorf("install gavrio runtime: %w", err)
+	}
+	if err := antigravity.Install(bin, pluginVersion()); err != nil {
+		return err
+	}
+	fmt.Printf("Installed the Antigravity plugin (it runs %s)\n", antigravity.Binary())
+	fmt.Println("Start a new Antigravity CLI session to load it; 'agy plugin list' should show gavrio.")
+	return nil
+}
+
+// pluginVersion is gavrio's version without the leading v, as plugin
+// manifests expect.
+func pluginVersion() string {
+	v := strings.TrimPrefix(Version(), "v")
+	if v == "" || v == "dev" || v == "(devel)" {
+		return "0.0.0"
+	}
+	return v
 }
 
 // errSkipped means the user declined; callers treat it as a non-error.
