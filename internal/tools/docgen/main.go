@@ -61,6 +61,9 @@ func main() {
 		if err := doc.GenMarkdownTreeCustom(root, *out, prep, link); err != nil {
 			log.Fatal(err)
 		}
+		if err := writeIndex(root, *out); err != nil {
+			log.Fatal(err)
+		}
 	case "man":
 		hdr := &doc.GenManHeader{Title: strings.ToUpper(root.Name()), Section: "1"}
 		if err := doc.GenManTree(root, hdr, *out); err != nil {
@@ -73,6 +76,24 @@ func main() {
 	default:
 		log.Fatalf("unknown format: %s", *format)
 	}
+}
+
+// writeIndex writes index.md, the landing page GitHub Pages serves for the
+// folder: what gavrio is, and a table linking every command's page. Jekyll
+// renders the .md links as links to the generated .html pages.
+func writeIndex(root *cobra.Command, out string) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "---\ntitle: %q\ndescription: %q\n---\n\n", root.Name()+" CLI reference", root.Short)
+	fmt.Fprintf(&b, "# %s CLI reference\n\n%s.\n\n", root.Name(), root.Short)
+	if root.Long != "" {
+		b.WriteString(strings.TrimSpace(root.Long) + "\n\n")
+	}
+	b.WriteString("## Commands\n\n| Command | What it does |\n| --- | --- |\n")
+	walk(root, func(c *cobra.Command) {
+		name := strings.ReplaceAll(c.CommandPath(), " ", "_")
+		fmt.Fprintf(&b, "| [`%s`](%s.md) | %s |\n", c.CommandPath(), strings.ToLower(name), c.Short)
+	})
+	return os.WriteFile(filepath.Join(out, "index.md"), []byte(b.String()), 0o644)
 }
 
 // walk visits c and every command under it that gets a docs page.
