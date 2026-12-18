@@ -3,6 +3,7 @@ title: "gavrio"
 slug: "gavrio"
 description: "Load the right skills into your coding agent, per prompt"
 nav_order: 1
+redirect_from: "/cli/gavrio.html"
 ---
 
 ## gavrio

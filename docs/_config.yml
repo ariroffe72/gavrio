@@ -1,6 +1,7 @@
 remote_theme: just-the-docs/just-the-docs
 plugins:
   - jekyll-remote-theme
+  - jekyll-redirect-from
 
 title: gavrio
 description: Load the right skills into your coding agent, per prompt

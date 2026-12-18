@@ -58,7 +58,12 @@ func main() {
 			if desc == "" {
 				desc = "CLI reference for " + title
 			}
-			return fmt.Sprintf("---\ntitle: %q\nslug: %q\ndescription: %q\nnav_order: %d\n---\n\n", title, name, desc, order[name])
+			extra := ""
+			if name == root.Name() {
+				// This page is published as index.md; keep its old address working.
+				extra = fmt.Sprintf("redirect_from: \"/cli/%s.html\"\n", name)
+			}
+			return fmt.Sprintf("---\ntitle: %q\nslug: %q\ndescription: %q\nnav_order: %d\n%s---\n\n", title, name, desc, order[name], extra)
 		}
 		// The root command's page is the folder's index.md, the landing page
 		// GitHub Pages serves for docs/cli; Jekyll turns the .md links into
