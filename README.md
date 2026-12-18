@@ -35,7 +35,10 @@ benchmark of 452 requests over 194 skills, wrong skill loads fell from
 15.7% to 7.9%, and needless loads from 14.0% to 5.2%. gavrio takes that
 approach and runs it inside your agent as hooks.
 
-<!-- terminal recording of a fresh install and first prompt goes here -->
+![gavrio init moves 60 skills out of Claude Code; a Clerk prompt gets clerk-orgs and clerk-setup; gavrio save shows 6,106 listing tokens no longer loaded](docs/demo/gavrio-demo.gif)
+
+<sub>A real run: setup, one prompt in Claude Code, and the savings. To replay it in a terminal, run
+`asciinema play docs/demo/gavrio-demo.cast`.</sub>
 
 ## How it works
 
@@ -43,15 +46,16 @@ approach and runs it inside your agent as hooks.
    folders into `~/.gavrio/skills`, where the agent can't see them. At each
    session start, gavrio moves in any new ones discovered mid-session into `~/.gavrio/skills` for future use.
 2. **Search.** On each prompt, a local embedding search
-   ([model2vec](https://github.com/MinishLab/model2vec)) finds the 10
-   closest skills.
-3. **Decide.** A decision model reads the prompt and those 10 and keeps at
-   most 3.
+   ([model2vec](https://github.com/MinishLab/model2vec)) finds up to 10
+   close skills. Weak matches are dropped, and a prompt with none skips the
+   next step.
+3. **Decide.** A decision model reads the prompt and those skills and keeps
+   at most 3.
 4. **Hand over.** gavrio puts those skills where the agent can reach them
    and tells it which ones it added. Most prompts get none. At session end,
    gavrio removes them again.
 
-Picking takes about 0.4s. If anything fails, the prompt goes through
+Picking takes about half a second. If anything fails, the prompt goes through
 without skills; hooks never block the agent.
 
 ### Claude Code
@@ -155,7 +159,8 @@ or a binary from [Releases](https://github.com/ariroffe72/gavrio/releases/latest
 ## Tradeoffs
 
 - **Trading decision-model tokens for context tokens.** Each prompt spends
-  tokens on the decision model to save the skill listing on every request.
+  about 1,000 tokens on the decision model to save the skill listing on
+  every request (6,106 tokens for the 60 skills in the demo).
   Whether you come out ahead depends on how many skills you have, your
   agent's pricing and prompt caching. `gavrio save` shows both sides for
   your machine. On a flat-rate plan the saving is context room, not money.
