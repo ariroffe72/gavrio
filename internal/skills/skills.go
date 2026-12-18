@@ -40,6 +40,10 @@ type Skill struct {
 	// skills). Plugin skills stay in the plugin; Name is how the agent calls
 	// them, e.g. "vercel:ai-gateway".
 	Plugin string
+	// Repo is the repo skill folder a kept skill lives in ("" otherwise).
+	// Kept skills are tracked by git, so they stay in the repo and are
+	// indexed in place.
+	Repo string
 }
 
 // EmbedText is what gets embedded for search.
@@ -185,7 +189,7 @@ type MoveResult struct {
 }
 
 // MoveIntoStore moves every skill folder under srcRoot into ~/.gavrio/skills.
-// Folders gavrio itself injected are skipped. A name clash with a skill from
+// Folders gavrio itself injected, and folders git tracks, are skipped. A name clash with a skill from
 // a different origin gets a short origin-hash suffix; a skill moved again from
 // the same origin replaces the stored copy.
 func MoveIntoStore(srcRoot string) ([]MoveResult, error) {
@@ -200,9 +204,13 @@ func MoveIntoStore(srcRoot string) ([]MoveResult, error) {
 		return nil, err
 	}
 	manifest := loadManifest()
+	tracked := TrackedSkills(srcRoot)
 	var moved []MoveResult
 	var errs []error
 	for _, e := range entries {
+		if tracked[e.Name()] {
+			continue // committed: it stays where teammates expect it
+		}
 		src := filepath.Join(srcRoot, e.Name())
 		// A link to a skill gavrio already stored (from another agent's
 		// folder) is dropped and recorded as an alias of that skill.
@@ -395,6 +403,7 @@ func Inject(s Skill, repoDir, sessionID string) (string, error) {
 
 // InjectInto is Inject with the target skills folder given directly, for
 // agents that read repo skills from somewhere other than .claude/skills.
+// The copy carries a .gitignore, so git never sees it.
 func InjectInto(s Skill, skillsDir, sessionID string) (string, error) {
 	dst := filepath.Join(skillsDir, s.Name)
 	if _, err := os.Stat(dst); err == nil {
@@ -406,6 +415,9 @@ func InjectInto(s Skill, skillsDir, sessionID string) (string, error) {
 			_ = os.RemoveAll(dst)
 			return "", err
 		}
+	}
+	if err := os.WriteFile(filepath.Join(dst, ".gitignore"), []byte(copyIgnore), 0o644); err != nil {
+		return "", err
 	}
 	ids := readMarker(dst)
 	if !slices.Contains(ids, sessionID) {

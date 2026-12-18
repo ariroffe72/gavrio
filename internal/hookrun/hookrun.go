@@ -76,9 +76,10 @@ func ReadInput(r io.Reader) (Input, error) {
 
 // SyncResult summarises a skill sync.
 type SyncResult struct {
-	Moved   []skills.MoveResult
-	Indexed int
-	Rebuilt bool
+	Moved    []skills.MoveResult
+	Restored []skills.MoveResult // tracked skills put back in their repo
+	Indexed  int
+	Rebuilt  bool
 }
 
 // SkillDirs lists the folders Sync moves skills in from: the global and,
@@ -109,16 +110,45 @@ func SkillDirs(repoDir string) []string {
 	return dirs
 }
 
+// RepoSkillDirs lists the repo skill folders of every hooked agent for a
+// session started in repoDir.
+func RepoSkillDirs(repoDir string) []string {
+	var dirs []string
+	for _, a := range agents.All() {
+		if !a.Hooked() {
+			continue
+		}
+		d := a.RepoSkills(repoDir)
+		if !slices.ContainsFunc(dirs, func(x string) bool { return samePath(x, d) }) {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
 // Sync moves skills from SkillDirs into the store and re-embeds if anything
-// changed.
+// changed. Skills git tracks stay where they are: any an older gavrio moved
+// are put back first, and the repo's are indexed in place.
 func Sync(ctx context.Context, cfg config.Config, repoDir string) (SyncResult, error) {
 	var res SyncResult
 	var errs []string
 	for _, dir := range SkillDirs(repoDir) {
+		back, err := skills.RestoreTracked(dir)
+		res.Restored = append(res.Restored, back...)
+		if err != nil {
+			errs = append(errs, "put back tracked skills: "+err.Error())
+		}
 		moved, err := skills.MoveIntoStore(dir)
 		res.Moved = append(res.Moved, moved...)
 		if err != nil {
 			errs = append(errs, err.Error())
+		}
+	}
+	if repoDir != "" {
+		for _, dir := range RepoSkillDirs(repoDir) {
+			if err := skills.RecordRepo(dir); err != nil {
+				errs = append(errs, "record repo skills: "+err.Error())
+			}
 		}
 	}
 	merged, err := skills.MergeLinkedDuplicates()
@@ -148,6 +178,9 @@ func SessionStart(ctx context.Context, ag agents.Agent, in Input, lg *log.Logger
 		return
 	}
 	res, err := Sync(ctx, cfg, in.CWD)
+	for _, m := range res.Restored {
+		lg.Printf("session-start: put back tracked skill %s -> %s", m.From, m.To)
+	}
 	for _, m := range res.Moved {
 		lg.Printf("session-start: moved %s -> %s", m.From, m.To)
 	}
@@ -225,7 +258,14 @@ func PromptSubmit(ctx context.Context, ag agents.Agent, in Input, w io.Writer, l
 	if ag.Plugins {
 		on = plugins.Enabled(in.CWD)
 	}
-	idx = idx.Filter(func(e embed.Entry) bool { return e.Plugin == "" || on[e.Plugin] })
+	// Kept (git-tracked) repo skills count only in their own repo.
+	here := RepoSkillDirs(in.CWD)
+	idx = idx.Filter(func(e embed.Entry) bool {
+		if e.Repo != "" {
+			return slices.ContainsFunc(here, func(d string) bool { return samePath(d, e.Repo) })
+		}
+		return e.Plugin == "" || on[e.Plugin]
+	})
 	if len(idx.Entries) == 0 {
 		return
 	}
@@ -236,10 +276,18 @@ func PromptSubmit(ctx context.Context, ag agents.Agent, in Input, w io.Writer, l
 	}
 	embedDur := time.Since(start)
 
-	cands := make([]decide.Candidate, len(hits))
+	// A store skill and a kept repo skill can share a name; the repo's own
+	// wins, since a copy can't be put over it anyway.
+	var cands []decide.Candidate
 	byName := map[string]embed.Entry{}
-	for i, h := range hits {
-		cands[i] = decide.Candidate{Name: h.Name, Description: h.Description}
+	for _, h := range hits {
+		if prev, ok := byName[h.Name]; ok {
+			if h.Repo != "" && prev.Repo == "" {
+				byName[h.Name] = h.Entry
+			}
+			continue
+		}
+		cands = append(cands, decide.Candidate{Name: h.Name, Description: h.Description})
 		byName[h.Name] = h.Entry
 	}
 	choices, used, err := decide.Choose(ctx, cfg, in.Prompt, cands)
@@ -268,6 +316,19 @@ func PromptSubmit(ctx context.Context, ag agents.Agent, in Input, w io.Writer, l
 			st.Named = append(st.Named, c.Name)
 			added = append(added, skills.Skill{Name: e.Name, Title: e.Title, Description: e.Description, Plugin: e.Plugin})
 			lg.Printf("prompt-submit: session=%s named plugin skill %s (confidence %.2f)", in.SessionID, c.Name, c.Confidence)
+			continue
+		}
+		if e := byName[c.Name]; e.Repo != "" {
+			// Kept repo skills are already in the repo: point at them once
+			// per session.
+			dir := filepath.Join(e.Repo, e.Name)
+			if slices.Contains(st.Named, dir) {
+				lg.Printf("prompt-submit: session=%s %s already named (confidence %.2f)", in.SessionID, c.Name, c.Confidence)
+				continue
+			}
+			st.Named = append(st.Named, dir)
+			added = append(added, skills.Skill{Name: e.Name, Title: e.Title, Description: e.Description, Dir: dir, Repo: e.Repo})
+			lg.Printf("prompt-submit: session=%s named repo skill %s (confidence %.2f)", in.SessionID, dir, c.Confidence)
 			continue
 		}
 		s, err := skills.Get(c.Name)

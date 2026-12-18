@@ -33,6 +33,10 @@ func Config() string   { return filepath.Join(Root(), "config.json") }
 func Index() string    { return filepath.Join(Root(), "skills.idx") }
 func Manifest() string { return filepath.Join(Root(), "manifest.json") }
 
+// Repos lists the repo skill folders whose git-tracked skills gavrio indexes
+// in place.
+func Repos() string { return filepath.Join(Root(), "repos.json") }
+
 // RuntimeBinary is the copy of gavrio that installed hooks invoke.
 func RuntimeBinary() string {
 	name := "gavrio"

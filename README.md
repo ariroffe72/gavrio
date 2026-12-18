@@ -83,6 +83,22 @@ without skills; hooks never block the agent.
 - Prompts that start with `/` or `$` skip gavrio. Codex plugin skills aren't
   picked yet; Codex keeps listing them itself.
 
+### Shared repos
+
+gavrio never changes what git sees, so teammates who don't use it are
+unaffected:
+
+- **Committed skills stay put.** Skills tracked by git in a repo's skill
+  folder are never moved. gavrio indexes them in place, like plugin skills,
+  and picks them when a prompt needs them. Only skills git doesn't track
+  (yours alone) go into the store.
+- **Copies ignore themselves.** Each skill gavrio copies into a repo carries
+  its own `.gitignore`, so it never shows up in `git status` and can't be
+  committed by `git add -A`.
+- **Upgrading from v0.2.0 or earlier?** Those versions moved committed
+  skills too, so git showed them as deleted. The next session start in that
+  repo puts them back.
+
 ## Install
 
 You need a supported agent (Claude Code or Codex) and an API key for a System

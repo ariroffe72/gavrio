@@ -246,6 +246,7 @@ type Entry struct {
 	Title       string
 	Description string
 	Plugin      string // plugin ID for plugin skills, "" for store skills
+	Repo        string // repo skill folder for kept (git-tracked) skills
 	Vector      []float32
 }
 
@@ -264,7 +265,7 @@ func ContentHash(model string, ss []skills.Skill) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "v%d\x00%s\n", indexVersion, model)
 	for _, s := range ss {
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", s.Name, s.Title, s.Description, s.Plugin)
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\n", s.Name, s.Title, s.Description, s.Plugin, s.Repo)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -306,8 +307,8 @@ func save(idx *Index) error {
 	return os.Rename(tmp, paths.Index())
 }
 
-// Rebuild re-embeds the store's skills and every installed plugin's skills
-// if their content hash changed, downloading the model first if needed. It
+// Rebuild re-embeds the store's skills, every installed plugin's skills and
+// the kept skills of recorded repos if their content hash changed, downloading the model first if needed. It
 // reports whether the index was rewritten and how many skills it holds.
 func Rebuild(ctx context.Context, model string) (bool, int, error) {
 	ss, err := skills.List()
@@ -319,6 +320,7 @@ func Rebuild(ctx context.Context, model string) (bool, int, error) {
 		return false, 0, fmt.Errorf("plugins: %w", err)
 	}
 	ss = append(ss, ps...)
+	ss = append(ss, skills.KeptSkills()...)
 	hash := ContentHash(model, ss)
 	if old, err := Load(); err == nil && old.ContentHash == hash {
 		return false, len(old.Entries), nil
@@ -342,7 +344,7 @@ func Rebuild(ctx context.Context, model string) (bool, int, error) {
 			return false, 0, err
 		}
 		for i, s := range ss {
-			idx.Entries = append(idx.Entries, Entry{Name: s.Name, Title: s.Title, Description: s.Description, Plugin: s.Plugin, Vector: vecs[i]})
+			idx.Entries = append(idx.Entries, Entry{Name: s.Name, Title: s.Title, Description: s.Description, Plugin: s.Plugin, Repo: s.Repo, Vector: vecs[i]})
 		}
 		idx.Dim = len(vecs[0])
 	}

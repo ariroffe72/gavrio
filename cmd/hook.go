@@ -33,9 +33,11 @@ For Claude Code this edits ~/.claude/settings.json (after asking, and after
 saving a backup next to it) and adds:
 
 - SessionStart: move global and repo skills into ~/.gavrio/skills and re-index
-  them, along with the skills of installed plugins
+  them, along with the skills of installed plugins. Skills git tracks stay in
+  the repo and are indexed in place
 - UserPromptSubmit: pick the best skills for the prompt, copy store skills into
-  the repo and name plugin skills for the agent to load
+  the repo (each copy ignored by git) and name plugin and repo skills for the
+  agent to load
 - SessionEnd: remove the skills gavrio copied into the repo
 
 It also sets skillListingMaxDescChars to 1, so Claude Code lists skills by
