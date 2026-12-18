@@ -2,7 +2,7 @@
 title: "gavrio uninstall"
 slug: "gavrio_uninstall"
 description: "Remove gavrio's hooks and move every skill back where it came from"
-nav_order: 6
+nav_order: 5
 ---
 
 ## gavrio uninstall
@@ -57,5 +57,5 @@ gavrio uninstall [flags]
 
 ### SEE ALSO
 
-* [gavrio](gavrio.md)	 - Load the right skills into your coding agent, per prompt
+* [gavrio](index.md)	 - Load the right skills into your coding agent, per prompt
 

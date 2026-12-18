@@ -2,7 +2,7 @@
 title: "gavrio upgrade"
 slug: "gavrio_upgrade"
 description: "Update gavrio and the copies your agents' hooks run"
-nav_order: 7
+nav_order: 6
 ---
 
 ## gavrio upgrade
@@ -46,5 +46,5 @@ gavrio upgrade [flags]
 
 ### SEE ALSO
 
-* [gavrio](gavrio.md)	 - Load the right skills into your coding agent, per prompt
+* [gavrio](index.md)	 - Load the right skills into your coding agent, per prompt
 

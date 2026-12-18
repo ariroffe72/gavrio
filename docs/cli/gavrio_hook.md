@@ -2,7 +2,7 @@
 title: "gavrio hook"
 slug: "gavrio_hook"
 description: "Install gavrio's hooks into a coding agent (supported: claude, codex, antigravity)"
-nav_order: 3
+nav_order: 2
 ---
 
 ## gavrio hook
@@ -89,5 +89,5 @@ gavrio hook <agent> [flags]
 
 ### SEE ALSO
 
-* [gavrio](gavrio.md)	 - Load the right skills into your coding agent, per prompt
+* [gavrio](index.md)	 - Load the right skills into your coding agent, per prompt
 

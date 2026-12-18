@@ -2,7 +2,7 @@
 title: "gavrio save"
 slug: "gavrio_save"
 description: "Show how much context gavrio saves your agent, and what it costs"
-nav_order: 5
+nav_order: 4
 ---
 
 ## gavrio save
@@ -57,5 +57,5 @@ gavrio save [flags]
 
 ### SEE ALSO
 
-* [gavrio](gavrio.md)	 - Load the right skills into your coding agent, per prompt
+* [gavrio](index.md)	 - Load the right skills into your coding agent, per prompt
 

@@ -2,7 +2,7 @@
 title: "gavrio init"
 slug: "gavrio_init"
 description: "Set up gavrio: decision model, embedding model, agent hooks, skill store"
-nav_order: 4
+nav_order: 3
 ---
 
 ## gavrio init
@@ -53,5 +53,5 @@ gavrio init [flags]
 
 ### SEE ALSO
 
-* [gavrio](gavrio.md)	 - Load the right skills into your coding agent, per prompt
+* [gavrio](index.md)	 - Load the right skills into your coding agent, per prompt
 
