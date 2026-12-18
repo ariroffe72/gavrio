@@ -45,8 +45,11 @@ func main() {
 			break
 		}
 		shorts := map[string]string{} // file name (no extension) -> Short
+		order := map[string]int{}     // file name -> place in the site's sidebar (index.md is 1)
 		walk(root, func(c *cobra.Command) {
-			shorts[strings.ReplaceAll(c.CommandPath(), " ", "_")] = c.Short
+			name := strings.ReplaceAll(c.CommandPath(), " ", "_")
+			shorts[name] = c.Short
+			order[name] = len(order) + 2
 		})
 		prep := func(filename string) string {
 			name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
@@ -55,7 +58,7 @@ func main() {
 			if desc == "" {
 				desc = "CLI reference for " + title
 			}
-			return fmt.Sprintf("---\ntitle: %q\nslug: %q\ndescription: %q\n---\n\n", title, name, desc)
+			return fmt.Sprintf("---\ntitle: %q\nslug: %q\ndescription: %q\nnav_order: %d\n---\n\n", title, name, desc, order[name])
 		}
 		link := func(name string) string { return strings.ToLower(name) }
 		if err := doc.GenMarkdownTreeCustom(root, *out, prep, link); err != nil {
@@ -83,7 +86,7 @@ func main() {
 // renders the .md links as links to the generated .html pages.
 func writeIndex(root *cobra.Command, out string) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "---\ntitle: %q\ndescription: %q\n---\n\n", root.Name()+" CLI reference", root.Short)
+	fmt.Fprintf(&b, "---\ntitle: %q\ndescription: %q\nnav_order: 1\n---\n\n", root.Name()+" CLI reference", root.Short)
 	fmt.Fprintf(&b, "# %s CLI reference\n\n%s.\n\n", root.Name(), root.Short)
 	if root.Long != "" {
 		b.WriteString(strings.TrimSpace(root.Long) + "\n\n")

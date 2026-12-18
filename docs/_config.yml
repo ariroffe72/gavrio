@@ -1,3 +1,11 @@
-theme: jekyll-theme-minimal
+remote_theme: just-the-docs/just-the-docs
+plugins:
+  - jekyll-remote-theme
+
 title: gavrio
 description: Load the right skills into your coding agent, per prompt
+
+search_enabled: true
+aux_links:
+  GitHub: https://github.com/ariroffe72/gavrio
+aux_links_new_tab: true

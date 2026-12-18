@@ -2,6 +2,7 @@
 title: "gavrio hook"
 slug: "gavrio_hook"
 description: "Install gavrio's hooks into a coding agent (supported: claude, codex, antigravity)"
+nav_order: 3
 ---
 
 ## gavrio hook

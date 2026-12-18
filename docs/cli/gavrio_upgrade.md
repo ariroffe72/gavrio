@@ -2,6 +2,7 @@
 title: "gavrio upgrade"
 slug: "gavrio_upgrade"
 description: "Update gavrio and the copies your agents' hooks run"
+nav_order: 7
 ---
 
 ## gavrio upgrade

@@ -2,6 +2,7 @@
 title: "gavrio init"
 slug: "gavrio_init"
 description: "Set up gavrio: decision model, embedding model, agent hooks, skill store"
+nav_order: 4
 ---
 
 ## gavrio init

@@ -2,6 +2,7 @@
 title: "gavrio"
 slug: "gavrio"
 description: "Load the right skills into your coding agent, per prompt"
+nav_order: 2
 ---
 
 ## gavrio

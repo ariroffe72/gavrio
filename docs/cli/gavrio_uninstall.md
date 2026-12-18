@@ -2,6 +2,7 @@
 title: "gavrio uninstall"
 slug: "gavrio_uninstall"
 description: "Remove gavrio's hooks and move every skill back where it came from"
+nav_order: 6
 ---
 
 ## gavrio uninstall

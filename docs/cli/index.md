@@ -1,6 +1,7 @@
 ---
 title: "gavrio CLI reference"
 description: "Load the right skills into your coding agent, per prompt"
+nav_order: 1
 ---
 
 # gavrio CLI reference

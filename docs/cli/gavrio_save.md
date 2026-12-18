@@ -2,6 +2,7 @@
 title: "gavrio save"
 slug: "gavrio_save"
 description: "Show how much context gavrio saves your agent, and what it costs"
+nav_order: 5
 ---
 
 ## gavrio save
