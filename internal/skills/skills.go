@@ -154,6 +154,10 @@ type ManifestEntry struct {
 	// LinkChecked is set by versions that record Link; entries without it
 	// may have been links that were not recorded.
 	LinkChecked bool `json:"link_checked,omitempty"`
+	// Aliases are other paths that were links to Origin, e.g. a
+	// ~/.claude/skills entry linking into ~/.agents/skills. The skill is
+	// stored once; restore recreates each alias as a link to Origin.
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 func loadManifest() map[string]ManifestEntry {
@@ -200,9 +204,44 @@ func MoveIntoStore(srcRoot string) ([]MoveResult, error) {
 	var errs []error
 	for _, e := range entries {
 		src := filepath.Join(srcRoot, e.Name())
+		// A link to a skill gavrio already stored (from another agent's
+		// folder) is dropped and recorded as an alias of that skill.
+		if t := linkTarget(src); t != "" {
+			if n, ok := storedOrigin(manifest, t); ok {
+				if _, err := os.Stat(t); errors.Is(err, os.ErrNotExist) {
+					if err := os.Remove(src); err != nil {
+						errs = append(errs, err)
+						continue
+					}
+					m := manifest[n]
+					m.Aliases = appendPath(m.Aliases, src)
+					manifest[n] = m
+					moved = append(moved, MoveResult{From: src, To: filepath.Join(paths.Skills(), n)})
+					continue
+				}
+			}
+		}
 		info, err := os.Stat(src) // follows symlinks
 		if err != nil || !info.IsDir() || !isSkillDir(src) || IsInjected(src) {
 			continue
+		}
+		// The real folder behind a link gavrio already stored: store the
+		// folder under that name and keep the link's place as an alias.
+		if n, ok := storedLink(manifest, src); ok {
+			dst := filepath.Join(paths.Skills(), n)
+			done, err := adoptLinkTarget(src, dst)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("move %s: %w", src, err))
+				continue
+			}
+			if done {
+				m := manifest[n]
+				m.Aliases = appendPath(m.Aliases, m.Origin)
+				m.Origin, m.Link, m.LinkChecked, m.MovedAt = src, "", true, time.Now().UTC()
+				manifest[n] = m
+				moved = append(moved, MoveResult{From: src, To: dst})
+				continue
+			}
 		}
 		name := e.Name()
 		if prev, known := manifest[name]; known && !samePath(prev.Origin, src) {
@@ -233,11 +272,131 @@ func MoveIntoStore(srcRoot string) ([]MoveResult, error) {
 	return moved, errors.Join(errs...)
 }
 
+// storedOrigin finds the stored skill moved in from path.
+func storedOrigin(m map[string]ManifestEntry, path string) (string, bool) {
+	for n, e := range m {
+		if samePath(e.Origin, path) {
+			return n, true
+		}
+	}
+	return "", false
+}
+
+// storedLink finds the stored skill whose origin was a link to path: from
+// the manifest, or from the store entry itself still being that link (older
+// gavrio versions moved links without recording where they pointed).
+func storedLink(m map[string]ManifestEntry, path string) (string, bool) {
+	for n, e := range m {
+		if e.Link != "" && samePath(e.Link, path) {
+			return n, true
+		}
+		if t := linkTarget(filepath.Join(paths.Skills(), n)); t != "" && samePath(t, path) {
+			return n, true
+		}
+	}
+	return "", false
+}
+
+// MergeLinkedDuplicates repairs a store where a skill was stored twice: once
+// as a link (moved from e.g. ~/.claude/skills) whose target is gone, and once
+// as the folder it pointed to (moved later from e.g. ~/.agents/skills, under
+// a suffixed name). The folder takes the link's name and the link's origin
+// becomes an alias, as if the folder had been adopted in the first place.
+func MergeLinkedDuplicates() ([]MoveResult, error) {
+	manifest := loadManifest()
+	var merged []MoveResult
+	var errs []error
+	for n := range manifest {
+		store := filepath.Join(paths.Skills(), n)
+		t := linkTarget(store)
+		if t == "" {
+			continue
+		}
+		if _, err := os.Stat(t); err == nil {
+			continue // link still works
+		}
+		dup, ok := storedOrigin(manifest, t)
+		if !ok || dup == n {
+			continue
+		}
+		dupDir := filepath.Join(paths.Skills(), dup)
+		if info, err := os.Stat(dupDir); err != nil || !info.IsDir() {
+			continue
+		}
+		if err := os.Remove(store); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := moveDir(dupDir, store); err != nil {
+			errs = append(errs, fmt.Errorf("merge %s into %s: %w", dup, n, err))
+			continue
+		}
+		link, real := manifest[n], manifest[dup]
+		real.Aliases = appendPath(real.Aliases, link.Origin)
+		for _, a := range link.Aliases {
+			real.Aliases = appendPath(real.Aliases, a)
+		}
+		manifest[n] = real
+		delete(manifest, dup)
+		merged = append(merged, MoveResult{From: dupDir, To: store})
+	}
+	if len(merged) > 0 {
+		if err := saveManifest(manifest); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return merged, errors.Join(errs...)
+}
+
+// adoptLinkTarget replaces the store entry dst, which stands for a link to
+// src, with src itself. If dst is the link, src moves into its place. If dst
+// is a copy of src, src is removed. If dst differs from src, nothing happens
+// and it reports false, so src is stored on its own.
+func adoptLinkTarget(src, dst string) (bool, error) {
+	if isLink(dst) {
+		if err := os.Remove(dst); err != nil {
+			return false, err
+		}
+		return true, moveDir(src, dst)
+	}
+	same, err := sameTree(dst, src)
+	if err != nil || !same {
+		return false, nil
+	}
+	return true, os.RemoveAll(src)
+}
+
+// pruneEmpty removes a repo skills folder gavrio left empty, then its parent
+// (.claude or .agents) if that is empty too.
+func pruneEmpty(skillsDir string) {
+	for _, d := range []string{skillsDir, filepath.Dir(skillsDir)} {
+		ents, err := os.ReadDir(d)
+		if err != nil || len(ents) > 0 || os.Remove(d) != nil {
+			return
+		}
+	}
+}
+
+func appendPath(list []string, p string) []string {
+	for _, q := range list {
+		if samePath(q, p) {
+			return list
+		}
+	}
+	return append(list, p)
+}
+
 // Inject copies a store skill into repoDir/.claude/skills for a session and
 // records the session in the copy's marker file. If a real (non-gavrio) skill
 // with that folder name is already there, it is left alone and "" is returned.
 func Inject(s Skill, repoDir, sessionID string) (string, error) {
-	dst := filepath.Join(paths.RepoSkills(repoDir), s.Name)
+	return InjectInto(s, paths.RepoSkills(repoDir), sessionID)
+}
+
+// InjectInto is Inject with the target skills folder given directly, for
+// agents that read repo skills from somewhere other than .claude/skills.
+func InjectInto(s Skill, skillsDir, sessionID string) (string, error) {
+	dst := filepath.Join(skillsDir, s.Name)
 	if _, err := os.Stat(dst); err == nil {
 		if !IsInjected(dst) {
 			return "", nil
@@ -273,11 +432,9 @@ func Release(dir, sessionID string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	// Remove .claude/skills if gavrio left it empty.
-	parent := filepath.Dir(dir)
-	if ents, err := os.ReadDir(parent); err == nil && len(ents) == 0 {
-		_ = os.Remove(parent)
-	}
+	// Remove the repo's skills folder (and .claude or .agents) if gavrio
+	// left it empty.
+	pruneEmpty(filepath.Dir(dir))
 	return nil
 }
 

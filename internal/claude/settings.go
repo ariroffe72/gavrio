@@ -35,6 +35,32 @@ func Detected() bool {
 	return err == nil
 }
 
+// Installed reports whether settings.json has gavrio's hooks.
+func Installed() bool {
+	raw, err := os.ReadFile(paths.ClaudeSettings())
+	if err != nil {
+		return false
+	}
+	var s struct {
+		Hooks map[string][]struct {
+			Hooks []map[string]any `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &s) != nil {
+		return false
+	}
+	for _, groups := range s.Hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				if isGavrioHook(h) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // hookEntry is the hook Claude Code runs for one event. It uses exec form
 // (command plus args): Claude Code starts the binary directly, with no shell,
 // so the hook works whether Claude Code would have picked Git Bash or

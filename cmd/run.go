@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ariroffe72/gavrio/internal/agents"
 	"github.com/ariroffe72/gavrio/internal/hookrun"
 )
 
@@ -30,7 +31,7 @@ var runCmd = &cobra.Command{
 	Short:     "Hook entry point (called by the agent, not by you)",
 	Hidden:    true,
 	Args:      cobra.ExactArgs(2),
-	ValidArgs: []string{"claude"},
+	ValidArgs: agents.Names(),
 	Run: func(cmd *cobra.Command, args []string) {
 		lg, closeLog := hookrun.Logger()
 		defer closeLog()
@@ -74,7 +75,8 @@ func runHook(args []string, lg *log.Logger) {
 			lg.Printf("%s: panic: %v", args[1], r)
 		}
 	}()
-	if args[0] != "claude" {
+	ag, ok := agents.Get(args[0])
+	if !ok {
 		lg.Printf("run: unsupported agent %q", args[0])
 		return
 	}
@@ -86,9 +88,9 @@ func runHook(args []string, lg *log.Logger) {
 	ctx := context.Background()
 	switch args[1] {
 	case "session-start":
-		hookrun.SessionStart(ctx, in, lg)
+		hookrun.SessionStart(ctx, ag, in, lg)
 	case "prompt-submit":
-		hookrun.PromptSubmit(ctx, in, os.Stdout, lg)
+		hookrun.PromptSubmit(ctx, ag, in, os.Stdout, lg)
 	case "session-end":
 		hookrun.SessionEnd(in, lg)
 	default:

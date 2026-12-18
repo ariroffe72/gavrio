@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ariroffe72/gavrio/internal/claude"
+	"github.com/ariroffe72/gavrio/internal/codex"
 	"github.com/ariroffe72/gavrio/internal/config"
 	"github.com/ariroffe72/gavrio/internal/embed"
 	"github.com/ariroffe72/gavrio/internal/hookrun"
@@ -27,6 +28,7 @@ var (
 // agentDetectors reports which coding agents are installed.
 var agentDetectors = map[string]func() bool{
 	"claude": claude.Detected,
+	"codex":  codex.Detected,
 }
 
 var initCmd = &cobra.Command{
@@ -98,8 +100,8 @@ set, overrides the stored key. Undo it all with 'gavrio uninstall'.`,
 		}
 		sort.Strings(found)
 		if len(found) == 0 {
-			fmt.Printf("No supported coding agent found (looked for %s).\n", paths.ClaudeSettings())
-			fmt.Println("Install one, then run 'gavrio hook claude'.")
+			fmt.Printf("No supported coding agent found (looked for %s and %s).\n", paths.ClaudeSettings(), paths.CodexHome())
+			fmt.Println("Install one, then run 'gavrio hook claude' or 'gavrio hook codex'.")
 			return nil
 		}
 		fmt.Printf("Found coding agents: %s\n", strings.Join(found, ", "))
@@ -122,7 +124,7 @@ set, overrides the stored key. Undo it all with 'gavrio uninstall'.`,
 		}
 
 		// 5. Skills.
-		fmt.Printf("\nMoving global skills from %s into %s ...\n", paths.ClaudeGlobalSkills(), paths.Skills())
+		fmt.Printf("\nMoving global skills from %s into %s ...\n", strings.Join(hookrun.SkillDirs(""), ", "), paths.Skills())
 		res, err := hookrun.Sync(ctx, cfg, "")
 		for _, m := range res.Moved {
 			fmt.Printf("  moved %s\n", m.From)
@@ -131,7 +133,7 @@ set, overrides the stored key. Undo it all with 'gavrio uninstall'.`,
 			return err
 		}
 		fmt.Printf("Indexed %d skills in %s\n", res.Indexed, paths.Index())
-		fmt.Println("\nDone. Repo skills (.claude/skills) are collected the next time you start a session in that repo.")
+		fmt.Println("\nDone. Repo skills (.claude/skills, .agents/skills) are collected the next time you start a session in that repo.")
 		fmt.Println("To undo all of this and put your skills back, run 'gavrio uninstall'.")
 		return nil
 	},

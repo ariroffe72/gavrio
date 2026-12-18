@@ -10,7 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ariroffe72/gavrio/internal/agents"
 	"github.com/ariroffe72/gavrio/internal/claude"
+	"github.com/ariroffe72/gavrio/internal/codex"
 	"github.com/ariroffe72/gavrio/internal/hookrun"
 	"github.com/ariroffe72/gavrio/internal/paths"
 	"github.com/ariroffe72/gavrio/internal/skills"
@@ -28,7 +30,8 @@ var uninstallCmd = &cobra.Command{
 	Long: `Undo gavrio. In order:
 
   1. remove gavrio's hooks from ~/.claude/settings.json, and the name-only
-     skill listing (skillListingMaxDescChars) if gavrio added it
+     skill listing (skillListingMaxDescChars) if gavrio added it, and from
+     ~/.codex/hooks.json
   2. delete the skill copies gavrio put in repos (only folders it marked)
   3. move each skill in ~/.gavrio/skills back to the folder it came from;
      skills gavrio has no record of go to ~/.claude/skills
@@ -79,6 +82,13 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("remove hooks from %s: %w (nothing else changed)", settings, err)
 		}
 		fmt.Printf("Removed gavrio's hooks from %s\n", settings)
+	}
+	codexHooked := codex.Installed()
+	if codexHooked {
+		if err := codex.Uninstall(); err != nil {
+			return fmt.Errorf("remove hooks from %s: %w", paths.CodexHooks(), err)
+		}
+		fmt.Printf("Removed gavrio's hooks from %s\n", paths.CodexHooks())
 	}
 
 	removed, injErr := hookrun.RemoveAllInjected()
@@ -137,6 +147,9 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	if hasSettings {
 		fmt.Println("\nRestart open Claude Code sessions; they keep gavrio's hooks until then.")
 	}
+	if codexHooked {
+		fmt.Println("Restart open Codex sessions too.")
+	}
 	if len(failed) > 0 || injErr != nil {
 		return errors.New("uninstall finished with errors; run it again after fixing them")
 	}
@@ -145,12 +158,29 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 
 func printPlan(items []skills.RestoreItem, hasSettings bool, settings string) {
 	global, repos := 0, map[string]int{}
+	globalDirs := map[string]int{}
+	var globalOrder []string
+	for _, a := range agents.All() {
+		for _, d := range a.GlobalSkills() {
+			if _, ok := globalDirs[d]; !ok {
+				globalDirs[d] = 0
+				globalOrder = append(globalOrder, d)
+			}
+		}
+	}
 	waiting := 0
 	for _, it := range items {
 		switch it.Action {
 		case skills.RestoreMove, skills.RestoreRelink:
-			if samePath(filepath.Dir(it.Origin), paths.ClaudeGlobalSkills()) {
+			dir := ""
+			for _, d := range globalOrder {
+				if samePath(filepath.Dir(it.Origin), d) {
+					dir = d
+				}
+			}
+			if dir != "" {
 				global++
+				globalDirs[dir]++
 			} else {
 				repos[filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(it.Origin))))]++
 			}
@@ -175,8 +205,10 @@ func printPlan(items []skills.RestoreItem, hasSettings bool, settings string) {
 		fmt.Print(" and")
 	}
 	fmt.Printf(" move %s back:\n", plural(moving, "skill", "skills"))
-	if global > 0 {
-		fmt.Printf("  %d to %s\n", global, paths.ClaudeGlobalSkills())
+	for _, d := range globalOrder {
+		if c := globalDirs[d]; c > 0 {
+			fmt.Printf("  %d to %s\n", c, d)
+		}
 	}
 	if len(repos) > 0 {
 		names := make([]string, 0, len(repos))

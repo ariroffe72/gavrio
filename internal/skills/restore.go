@@ -28,8 +28,10 @@ type RestoreItem struct {
 	Store  string // its path in the store
 	Origin string // where it goes back to
 	Link   string // for RestoreRelink: the folder the origin pointed to
-	Action string // one of the Restore* outcomes
-	Known  bool   // the manifest recorded its origin
+	// Aliases are links to Origin that are recreated after it is restored.
+	Aliases []string
+	Action  string // one of the Restore* outcomes
+	Known   bool   // the manifest recorded its origin
 	// Unchecked: moved by a gavrio that did not record links, so the origin
 	// may have been a link whose target still holds the original.
 	Unchecked bool
@@ -62,6 +64,7 @@ func PlanRestore() ([]RestoreItem, error) {
 		it := RestoreItem{Name: e.Name(), Store: store}
 		if m, ok := manifest[e.Name()]; ok && m.Origin != "" {
 			it.Origin, it.Link, it.Known, it.Unchecked = m.Origin, m.Link, true, !m.LinkChecked
+			it.Aliases = m.Aliases
 		} else {
 			it.Origin = filepath.Join(paths.ClaudeGlobalSkills(), e.Name())
 		}
@@ -130,9 +133,37 @@ func restoreOne(it RestoreItem) error {
 			return err
 		}
 	}
+	if err := restoreAliases(it.Origin, it.Aliases); err != nil {
+		return err
+	}
 	m := loadManifest()
 	delete(m, it.Name)
 	return saveManifest(m)
+}
+
+// restoreAliases recreates each alias as a link to origin, or as a copy where
+// links aren't allowed (Windows without Developer Mode). An alias whose place
+// is taken, or whose parent folder is gone, is skipped.
+func restoreAliases(origin string, aliases []string) error {
+	var errs []error
+	for _, a := range aliases {
+		if _, err := os.Lstat(a); err == nil {
+			continue
+		}
+		if info, err := os.Stat(filepath.Dir(filepath.Dir(a))); err != nil || !info.IsDir() {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(a), 0o755); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := os.Symlink(origin, a); err != nil {
+			if err := copyDir(origin, a); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", a, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // RemoveInjected deletes a copy gavrio put in a repo, whichever sessions use
@@ -145,10 +176,7 @@ func RemoveInjected(dir string) (bool, error) {
 	if err := os.RemoveAll(dir); err != nil {
 		return false, err
 	}
-	parent := filepath.Dir(dir)
-	if ents, err := os.ReadDir(parent); err == nil && len(ents) == 0 {
-		_ = os.Remove(parent)
-	}
+	pruneEmpty(filepath.Dir(dir))
 	return true, nil
 }
 

@@ -49,3 +49,25 @@ func ClaudeGlobalSkills() string { return filepath.Join(ClaudeDir(), "skills") }
 
 // RepoSkills is <dir>/.claude/skills.
 func RepoSkills(dir string) string { return filepath.Join(dir, ".claude", "skills") }
+
+// CodexHome is ~/.codex (override with CODEX_HOME, as Codex does).
+func CodexHome() string {
+	if v := os.Getenv("CODEX_HOME"); v != "" {
+		return v
+	}
+	return filepath.Join(Home(), ".codex")
+}
+
+// CodexHooks is the user-level hooks file Codex loads.
+func CodexHooks() string { return filepath.Join(CodexHome(), "hooks.json") }
+
+// AgentsGlobalSkills is ~/.agents/skills, Codex's user skill folder (also
+// used by other agents and skill installers).
+func AgentsGlobalSkills() string { return filepath.Join(Home(), ".agents", "skills") }
+
+// CodexLegacySkills is ~/.codex/skills, the user skill folder of older Codex
+// versions. Its .system folder holds Codex's bundled skills and is not a skill.
+func CodexLegacySkills() string { return filepath.Join(CodexHome(), "skills") }
+
+// AgentsRepoSkills is <dir>/.agents/skills, where Codex reads repo skills.
+func AgentsRepoSkills(dir string) string { return filepath.Join(dir, ".agents", "skills") }

@@ -1,4 +1,5 @@
-// Package hookrun implements what Claude Code's hooks call:
+// Package hookrun implements what the agents' hooks call (Claude Code and
+// Codex use the same three events):
 //
 //	SessionStart     move global + repo skills into ~/.gavrio/skills, refresh the index
 //	UserPromptSubmit nearest skills by embedding -> decision model -> copy top picks into the repo
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ariroffe72/gavrio/internal/agents"
 	"github.com/ariroffe72/gavrio/internal/claude"
 	"github.com/ariroffe72/gavrio/internal/config"
 	"github.com/ariroffe72/gavrio/internal/decide"
@@ -79,22 +81,50 @@ type SyncResult struct {
 	Rebuilt bool
 }
 
-// Sync moves the global skills (and the repo's, when repoDir is set) into the
-// store and re-embeds if anything changed.
+// SkillDirs lists the folders Sync moves skills in from: the global and,
+// when repoDir is set, repo skill folders of every agent gavrio is hooked
+// into. An agent without gavrio's hooks keeps its skills, since nothing would
+// pick them for it.
+func SkillDirs(repoDir string) []string {
+	var dirs []string
+	add := func(d string) {
+		for _, x := range dirs {
+			if samePath(x, d) {
+				return
+			}
+		}
+		dirs = append(dirs, d)
+	}
+	for _, a := range agents.All() {
+		if !a.Hooked() {
+			continue
+		}
+		for _, d := range a.GlobalSkills() {
+			add(d)
+		}
+		if repoDir != "" {
+			add(a.RepoSkills(repoDir))
+		}
+	}
+	return dirs
+}
+
+// Sync moves skills from SkillDirs into the store and re-embeds if anything
+// changed.
 func Sync(ctx context.Context, cfg config.Config, repoDir string) (SyncResult, error) {
 	var res SyncResult
 	var errs []string
-	moved, err := skills.MoveIntoStore(paths.ClaudeGlobalSkills())
-	res.Moved = append(res.Moved, moved...)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
-	if repoDir != "" && !samePath(paths.RepoSkills(repoDir), paths.ClaudeGlobalSkills()) {
-		moved, err := skills.MoveIntoStore(paths.RepoSkills(repoDir))
+	for _, dir := range SkillDirs(repoDir) {
+		moved, err := skills.MoveIntoStore(dir)
 		res.Moved = append(res.Moved, moved...)
 		if err != nil {
 			errs = append(errs, err.Error())
 		}
+	}
+	merged, err := skills.MergeLinkedDuplicates()
+	res.Moved = append(res.Moved, merged...)
+	if err != nil {
+		errs = append(errs, "merge duplicates: "+err.Error())
 	}
 	if _, err := embed.RemoveLegacy(); err != nil {
 		errs = append(errs, "remove old embedding model: "+err.Error())
@@ -111,7 +141,7 @@ func Sync(ctx context.Context, cfg config.Config, repoDir string) (SyncResult, e
 }
 
 // SessionStart handles the SessionStart hook.
-func SessionStart(ctx context.Context, in Input, lg *log.Logger) {
+func SessionStart(ctx context.Context, ag agents.Agent, in Input, lg *log.Logger) {
 	cfg, err := config.Load()
 	if err != nil {
 		lg.Printf("session-start: config: %v", err)
@@ -134,12 +164,12 @@ func SessionStart(ctx context.Context, in Input, lg *log.Logger) {
 		return
 	}
 	listing, n := inv.ListingTokens, inv.Unique()
-	if claude.ListingLimited() {
+	if ag.Plugins && claude.ListingLimited() {
 		pt, pn := pluginSaving(in.CWD)
 		listing, n = listing+pt, n+pn
 	}
 	record(lg, stats.Event{
-		Kind: stats.KindSession, Agent: "claude", Session: in.SessionID, Source: in.Source,
+		Kind: stats.KindSession, Agent: ag.Name, Session: in.SessionID, Source: in.Source,
 		Skills: n, ListingTokens: listing,
 	})
 }
@@ -172,9 +202,11 @@ func pluginSaving(cwd string) (tok, n int) {
 
 // PromptSubmit handles the UserPromptSubmit hook. It writes the hook's JSON
 // output (extra context naming the skills) to w when skills were added.
-func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
+func PromptSubmit(ctx context.Context, ag agents.Agent, in Input, w io.Writer, lg *log.Logger) {
 	start := time.Now()
-	if strings.TrimSpace(in.Prompt) == "" || strings.HasPrefix(strings.TrimSpace(in.Prompt), "/") {
+	// A prompt that calls a skill or command itself (/name, or $name in
+	// Codex) already says what it wants.
+	if p := strings.TrimSpace(in.Prompt); p == "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "$") {
 		return
 	}
 	cfg, err := config.Load()
@@ -187,8 +219,12 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		lg.Printf("prompt-submit: index: %v", err)
 		return
 	}
-	// Plugin skills count only if their plugin is on for this session.
-	on := plugins.Enabled(in.CWD)
+	// Plugin skills count only if their plugin is on for this session, and
+	// only in the agent they belong to.
+	on := map[string]bool{}
+	if ag.Plugins {
+		on = plugins.Enabled(in.CWD)
+	}
 	idx = idx.Filter(func(e embed.Entry) bool { return e.Plugin == "" || on[e.Plugin] })
 	if len(idx.Entries) == 0 {
 		return
@@ -211,13 +247,13 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		lg.Printf("prompt-submit: %v", err)
 		return
 	}
-	record(lg, stats.Event{Kind: stats.KindPrompt, Agent: "claude", Session: in.SessionID, DecisionTokens: used})
+	record(lg, stats.Event{Kind: stats.KindPrompt, Agent: ag.Name, Session: in.SessionID, DecisionTokens: used})
 	if len(choices) == 0 {
 		lg.Printf("prompt-submit: session=%s no skill (embed %v, total %v)", in.SessionID, embedDur, time.Since(start))
 		return
 	}
 
-	limited := claude.ListingLimited()
+	limited := !ag.Described()
 	st := loadState(in.SessionID)
 	var added []skills.Skill
 	listingBack := 0 // listing lines the agent gains for skills new to this session
@@ -239,7 +275,7 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 			lg.Printf("prompt-submit: %s: %v", c.Name, err)
 			continue
 		}
-		dst, err := skills.Inject(s, in.CWD, in.SessionID)
+		dst, err := skills.InjectInto(s, ag.RepoSkills(in.CWD), in.SessionID)
 		if err != nil {
 			lg.Printf("prompt-submit: inject %s: %v", c.Name, err)
 			continue
@@ -290,7 +326,7 @@ func PromptSubmit(ctx context.Context, in Input, w io.Writer, lg *log.Logger) {
 		names[i] = s.Name
 	}
 	record(lg, stats.Event{
-		Kind: stats.KindInject, Agent: "claude", Session: in.SessionID,
+		Kind: stats.KindInject, Agent: ag.Name, Session: in.SessionID,
 		Injected: names, InjectedTokens: tokens.Count(b) + listingBack,
 	})
 }

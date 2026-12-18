@@ -1,12 +1,12 @@
 ---
 title: "gavrio hook"
 slug: "gavrio_hook"
-description: "Install gavrio's hooks into a coding agent (supported: claude)"
+description: "Install gavrio's hooks into a coding agent (supported: claude, codex)"
 ---
 
 ## gavrio hook
 
-Install gavrio's hooks into a coding agent (supported: claude)
+Install gavrio's hooks into a coding agent (supported: claude, codex)
 
 ### Synopsis
 
@@ -26,6 +26,17 @@ It also sets skillListingMaxDescChars to 1, so Claude Code lists skills by
 name only, unless you have already set it. Hooks run gavrio directly, with no
 shell, so they work whether Claude Code uses Git Bash or PowerShell.
 
+For Codex this edits ~/.codex/hooks.json ($CODEX_HOME/hooks.json) and adds
+the same three hooks. Sessions then move skills from ~/.agents/skills,
+~/.codex/skills and each repo's .agents/skills into the store, and picked
+skills are copied into the repo's .agents/skills. Codex runs new or changed
+hooks only after you trust them in /hooks. Codex plugin skills aren't picked
+yet; Codex still lists them itself.
+
+All agents share one store, so a skill installed for one agent can be picked
+for the other. A skill linked from ~/.claude/skills into ~/.agents/skills is
+stored once, and 'gavrio uninstall' puts back both the folder and the link.
+
 Running it again replaces gavrio's hooks instead of adding them twice, and
 updates the copy of gavrio the hooks run (~/.gavrio/bin). --uninstall removes
 only the hooks and leaves your skills in ~/.gavrio/skills; to put the skills
@@ -43,6 +54,9 @@ gavrio hook <agent> [flags]
 
   # Same, without the question (for scripts)
   gavrio hook claude --yes
+
+  # Install the Codex hooks, then trust them in Codex with /hooks
+  gavrio hook codex
 
   # Remove only the hooks
   gavrio hook claude --uninstall
